@@ -198,6 +198,9 @@ describe("muelle vendorizado", () => {
     assert.doesNotMatch(cargo, /apps\/settings/);
     assert.doesNotMatch(cargo, /spikes/);
     assert.match(cargo, /license = "MIT"/);
+    const lock = fs.readFileSync(path.join(root, "native", "muelle", "Cargo.lock"), "utf8");
+    assert.doesNotMatch(lock, /name = "muelle-settings"/);
+    assert.doesNotMatch(lock, /name = "spikes"/);
   });
 
   it("CLI restaura a barra e aceita MUELLE_CONFIG_DIR", () => {
