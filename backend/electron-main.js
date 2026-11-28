@@ -5041,31 +5041,19 @@ app.whenReady().then(async () => {
     ipcMain,
     app,
     isDev,
-    preloadPath: path.join(__dirname, "dock-preload.js"),
-    dockHtmlPath: path.join(__dirname, "../dist/dock.html"),
-    dockHelperPath: unpacked(path.join(__dirname, "bin", "vor-dock.exe")),
+    dockHelperPath: unpacked(path.join(__dirname, "bin", "muelle.exe")),
     getDockSettings: () => currentSettings.dock,
-    getAppearance: () => vorAppearance,
-    onAppearance: (hook) => vorAppearanceHooks.add(hook),
     language: () => {
       if (currentSettings.uiLanguage === "pt" || currentSettings.language === "pt") return "pt";
       if (currentSettings.uiLanguage === "en" || currentSettings.language === "en") return "en";
       return String(app.getLocale() || "").toLowerCase().startsWith("pt") ? "pt" : "en";
     },
     diagLog,
-    patchDockPins: (pins, extra) => {
-      const nextPins = Array.isArray(pins) ? pins : [];
-      const pinsSeeded = extra && extra.pinsSeeded === false ? false : true;
-      currentSettings.dock = { ...DEFAULT_DOCK, ...currentSettings.dock, pins: nextPins, pinsSeeded };
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("dock-pins", { pins: nextPins, pinsSeeded });
-      }
-    },
     disableDock: (why) => {
       currentSettings.dock = { ...DEFAULT_DOCK, ...currentSettings.dock, enabled: false };
       currentSettings.modules = { ...currentSettings.modules, dock: false };
       livePrefs = { ...livePrefs, modules: currentSettings.modules };
-      diagLog(`[Dock] módulo desligado (${why || "helper"}) — barra do Windows restaurada`);
+      diagLog(`[Dock] módulo desligado (${why || "muelle"}) — barra do Windows restaurada`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         try { mainWindow.webContents.send("dock-failed", { reason: String(why || "") }); } catch { /* ignore */ }
       }

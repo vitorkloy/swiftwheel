@@ -8,25 +8,24 @@ const path = require("path");
 const lib = require("./dock-lib.cjs");
 const prefs = require("./prefs.cjs");
 
+const root = path.join(__dirname, "..");
+
 describe("dock-lib", () => {
-  it("defaults: desligada, lift 6 px, auto-hide 150 ms, sem magnificação", () => {
+  it("defaults: desligada, auto-hide, sem magnificação, embaixo", () => {
     const cfg = lib.normalizeDockSettings(undefined);
     assert.equal(cfg.enabled, false);
-    assert.equal(cfg.liftPx, 6);
     assert.equal(cfg.autoHide, true);
     assert.equal(cfg.autoHideDelayMs, 150);
     assert.equal(cfg.magnification, false);
     assert.equal(cfg.position, "bottom");
-    assert.equal(cfg.monitor, "follow-mouse");
     assert.deepEqual(cfg.pins, []);
     assert.equal(cfg.pinsSeeded, false);
   });
 
-  it("pins vazios depois de pinsSeeded não voltam à semente da taskbar", () => {
+  it("pins vazios depois de pinsSeeded não voltam à semente", () => {
     const seed = [{ id: "s1", label: "Edge", command: "msedge" }];
     assert.equal(lib.pinsForMerge({ pins: [], pinsSeeded: false }, seed).length, 1);
     assert.equal(lib.pinsForMerge({ pins: [], pinsSeeded: true }, seed).length, 0);
-    assert.equal(lib.pinsForMerge({ pins: [{ command: "notepad" }], pinsSeeded: false }, seed).length, 1);
     assert.equal(lib.pinsForMerge({ pins: [{ command: "notepad" }], pinsSeeded: false }, seed)[0].command, "notepad");
   });
 
@@ -42,77 +41,86 @@ describe("dock-lib", () => {
     assert.equal(cfg.pins.length, 1);
     assert.equal(cfg.pins[0].command, "msedge");
   });
+});
 
-  it("não usa workArea: a janela senta no bounds cheio do monitor", () => {
-    const monitor = { x: 0, y: 0, width: 1920, height: 1080 };
-    const bounds = lib.dockWindowBounds(monitor, { autoHide: true, iconSize: 48, liftPx: 6 }, 4);
-    assert.equal(bounds.y + bounds.height, 1080);
-    assert.ok(bounds.x > 0);
-    assert.ok(bounds.x + bounds.width < 1920);
+describe("muelle config mapping", () => {
+  it("mapeia posição, tamanho, auto-hide e magnificação; extras desligados", () => {
+    const mapped = lib.muelleConfigFromDock({
+      enabled: true,
+      iconSize: 56,
+      magnification: true,
+      autoHide: true,
+      autoHideDelayMs: 150,
+      position: "left",
+    }, { language: "pt" });
+    assert.equal(mapped.iconSize, 56);
+    assert.equal(mapped.magnification, true);
+    assert.equal(mapped.magnifiedSize, 90);
+    assert.equal(mapped.autoHide, true);
+    assert.equal(mapped.smartHide, false);
+    assert.equal(mapped.dockPosition, "left");
+    assert.equal(mapped.dockAutoHideSpeed, "normal");
+    assert.equal(mapped.menuBar, false);
+    assert.equal(mapped.mascot, false);
+    assert.equal(mapped.aiUsage, false);
+    assert.equal(mapped.weather, false);
+    assert.equal(mapped.checkUpdates, false);
+    assert.equal(mapped.autoUpdate, false);
+    assert.equal(mapped.language, "pt");
+    assert.equal(mapped.pinned, undefined);
   });
 
-  it("na lateral a altura cobre os ícones empilhados, o tray e o padding da pílula", () => {
-    const monitor = { x: 0, y: 0, width: 1920, height: 1080 };
-    const cfg = { position: "left", iconSize: 48, liftPx: 6 };
-    const n = 6;
-    const bounds = lib.dockWindowBounds(monitor, cfg, n);
-    const chrome = lib.dockChrome(cfg);
-    const itemsH = n * chrome.itemButton + (n - 1) * chrome.gap;
-    const needed = chrome.rootPad + chrome.pillPadSide + itemsH + chrome.pillGap + chrome.trayVertical;
-    assert.ok(bounds.height >= Math.min(monitor.height - 16, needed));
-    assert.ok(bounds.height <= monitor.height - 16);
-    assert.equal(bounds.x, 0);
+  it("delay curto → fast, longo → smooth", () => {
+    assert.equal(lib.muelleAutoHideSpeed(80), "fast");
+    assert.equal(lib.muelleAutoHideSpeed(150), "normal");
+    assert.equal(lib.muelleAutoHideSpeed(400), "smooth");
   });
 
-  it("detecta a borda inferior com slop de 2 px", () => {
-    const monitor = { x: 0, y: 0, width: 1920, height: 1080 };
-    assert.equal(lib.cursorOnEdge(monitor, { x: 100, y: 1079 }, "bottom", 2), true);
-    assert.equal(lib.cursorOnEdge(monitor, { x: 100, y: 500 }, "bottom", 2), false);
-    assert.equal(lib.cursorOnEdge(monitor, { x: 1, y: 500 }, "left", 2), true);
+  it("pinsSeeded grava pinned; merge recusa chaves de segredo", () => {
+    const mapped = lib.muelleConfigFromDock({
+      pinsSeeded: true,
+      pins: [{ command: "C:\\\\Windows\\\\notepad.exe" }],
+    });
+    assert.deepEqual(mapped.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
+    const merged = lib.mergeMuelleConfig({
+      mascot: true,
+      menuBar: true,
+      aiUsage: true,
+      apiToken: "nope",
+      sessionCookie: "nope",
+      pinned: ["old"],
+    }, mapped);
+    assert.equal(merged.mascot, false);
+    assert.equal(merged.menuBar, false);
+    assert.equal(merged.aiUsage, false);
+    assert.equal(merged.apiToken, undefined);
+    assert.equal(merged.sessionCookie, undefined);
+    assert.deepEqual(merged.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
   });
 
-  it("segue o ponteiro ou fica no principal", () => {
-    const displays = [
-      { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, primary: true },
-      { bounds: { x: 1920, y: 0, width: 1600, height: 900 }, primary: false },
-    ];
-    const follow = lib.pickMonitor(displays, { x: 2000, y: 10 }, "follow-mouse");
-    assert.equal(follow.x, 1920);
-    const primary = lib.pickMonitor(displays, { x: 2000, y: 10 }, "primary");
-    assert.equal(primary.x, 0);
-  });
-
-  it("junta pins e janelas abertas sem duplicar o mesmo comando", () => {
-    const items = lib.mergeDockItems(
-      [{ id: "p1", label: "Edge", command: "C:\\\\Program Files\\\\msedge.exe" }],
-      [{ path: "C:\\\\Program Files\\\\msedge.exe", hwnd: 1, label: "Guia" }, { path: "C:\\\\Windows\\\\notepad.exe", hwnd: 2, label: "Notepad" }],
-    );
-    assert.equal(items.length, 2);
-    assert.equal(items[0].pinned, true);
-    assert.equal(items[0].running, true);
-    assert.equal(items[1].pinned, false);
-    assert.equal(items[1].label, "Notepad");
+  it("writeMuelleConfig grava JSON sem chaves de credencial", () => {
+    const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "muelle-cfg-"));
+    fs.writeFileSync(path.join(tmp, "config.json"), JSON.stringify({
+      menuBar: true,
+      authToken: "secret",
+      iconSize: 40,
+    }));
+    const file = lib.writeMuelleConfig(tmp, { iconSize: 48, autoHide: false, position: "right" }, { language: "en" });
+    const json = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(json.iconSize, 48);
+    assert.equal(json.autoHide, false);
+    assert.equal(json.dockPosition, "right");
+    assert.equal(json.menuBar, false);
+    assert.equal(json.language, "en");
+    assert.equal(json.authToken, undefined);
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
 
 describe("helper pipes", () => {
-  it("não escreve em stdin destruído, ended ou nulo", () => {
+  it("não escreve em stdin destruído", () => {
     assert.equal(lib.helperStdinWritable(null), false);
-    assert.equal(lib.writeHelperLine(null, "arm 1"), false);
-    const ended = { destroyed: false, writableEnded: true, writable: true, write() { throw new Error("no"); } };
-    assert.equal(lib.writeHelperLine(ended, "arm 1"), false);
-    const dead = { destroyed: true, writable: true, write() { throw new Error("no"); } };
-    assert.equal(lib.writeHelperLine(dead, "arm 1"), false);
-  });
-
-  it("writeHelperLine engole throw síncrono (EPIPE)", () => {
-    const stdin = {
-      destroyed: false,
-      writableEnded: false,
-      writable: true,
-      write() { const err = new Error("write EPIPE"); err.code = "EPIPE"; throw err; },
-    };
-    assert.equal(lib.writeHelperLine(stdin, "arm 1"), false);
+    assert.equal(lib.writeHelperLine(null, "x"), false);
   });
 
   it("guardHelperPipes engole error no stdin sem lançar", () => {
@@ -132,26 +140,21 @@ describe("helper pipes", () => {
     const missing = path.join(tmp, "missing");
     const present = path.join(tmp, "present");
     fs.mkdirSync(present);
-    fs.writeFileSync(path.join(present, "vor-dock.exe"), "x");
-    assert.equal(lib.resolveNativeHelper("vor-dock.exe", [missing, present]), path.join(present, "vor-dock.exe"));
-    assert.equal(lib.resolveNativeHelper("vor-dock.exe", [missing]), null);
+    fs.writeFileSync(path.join(present, "muelle.exe"), "x");
+    assert.equal(lib.resolveNativeHelper("muelle.exe", [missing, present]), path.join(present, "muelle.exe"));
+    assert.equal(lib.resolveNativeHelper("muelle.exe", [missing]), null);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it("timeout de aparecimento e graça do primeiro hide", () => {
-    assert.equal(lib.DOCK_APPEAR_TIMEOUT_MS, 4000);
-    assert.equal(lib.DOCK_FIRST_HIDE_GRACE_MS, 2000);
+  it("timeout de aparecimento cobre o arranque nativo", () => {
+    assert.equal(lib.DOCK_APPEAR_TIMEOUT_MS, 8000);
   });
 
   it("helperChildAlive exige processo ainda a correr", () => {
     assert.equal(lib.helperChildAlive(null), false);
-    assert.equal(lib.helperChildAlive({ killed: true, exitCode: null, stdin: { writable: true } }), false);
-    assert.equal(lib.helperChildAlive({ killed: false, exitCode: 1, stdin: { writable: true } }), false);
-    assert.equal(lib.helperChildAlive({
-      killed: false,
-      exitCode: null,
-      stdin: { destroyed: false, writableEnded: false, writable: true },
-    }), true);
+    assert.equal(lib.helperChildAlive({ killed: true, exitCode: null, pid: 12 }), false);
+    assert.equal(lib.helperChildAlive({ killed: false, exitCode: 1, pid: 12 }), false);
+    assert.equal(lib.helperChildAlive({ killed: false, exitCode: null, pid: 12 }), true);
   });
 });
 
@@ -169,106 +172,88 @@ describe("prefs.dock", () => {
   });
 });
 
-describe("native helper source", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "native", "vor-dock.cs"), "utf8");
-  const main = fs.readFileSync(path.join(__dirname, "dock.cjs"), "utf8");
-  const settings = fs.readFileSync(path.join(__dirname, "..", "src", "components", "PrecisionSettings.tsx"), "utf8");
+describe("muelle vendorizado", () => {
+  const cargo = fs.readFileSync(path.join(root, "native", "muelle", "Cargo.toml"), "utf8");
+  const license = fs.readFileSync(path.join(root, "native", "muelle", "LICENSE"), "utf8");
+  const mainRs = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "main.rs"), "utf8");
+  const configRs = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-config", "src", "lib.rs"), "utf8");
+  const dockMain = fs.readFileSync(path.join(__dirname, "dock.cjs"), "utf8");
+  const settings = fs.readFileSync(path.join(root, "src", "components", "PrecisionSettings.tsx"), "utf8");
+  const buildScript = fs.readFileSync(path.join(root, "scripts", "build-muelle.cjs"), "utf8");
+  const pkg = fs.readFileSync(path.join(root, "package.json"), "utf8");
+  const yml = fs.readFileSync(path.join(root, ".github", "workflows", "build-windows.yml"), "utf8");
 
-  it("fica no C# 4 para o csc do Framework 4", () => {
-    assert.doesNotMatch(src, /\$"/);
-    assert.doesNotMatch(src, /\?\./);
-    assert.doesNotMatch(src, /\basync\b/);
-    assert.doesNotMatch(src, /nameof\s*\(/);
+  it("traz LICENSE MIT e créditos", () => {
+    assert.match(license, /MIT License/);
+    assert.match(license, /Muelle contributors/);
+    assert.equal(fs.existsSync(path.join(root, "THIRD_PARTY.md")), true);
+    const third = fs.readFileSync(path.join(root, "THIRD_PARTY.md"), "utf8");
+    assert.match(third, /Muelle/);
+    assert.match(third, /MIT/);
+    assert.match(third, /crafter-station\/Muelle/);
   });
 
-  it("esconde e restaura Shell_TrayWnd sem AppBar e sem injetar no explorer", () => {
-    assert.match(src, /Shell_TrayWnd/);
-    assert.match(src, /Shell_SecondaryTrayWnd/);
-    assert.match(src, /ShowWindow/);
-    assert.match(src, /SW_HIDE/);
-    assert.match(src, /SW_SHOW/);
-    assert.match(src, /WaitForSingleObject/);
-    assert.match(src, /WTS_SESSION_LOCK/);
-    assert.match(src, /UnhandledException/);
-    assert.match(src, /restore/);
-    assert.doesNotMatch(src, /SHAppBarMessage/);
-    assert.doesNotMatch(src, /ReadProcessMemory/);
-    assert.doesNotMatch(src, /CreateRemoteThread/);
-    assert.doesNotMatch(src, /SetWindowsHookEx\([^)]*explorer/i);
+  it("workspace Cargo só compila o dock, sem settings Tauri", () => {
+    assert.match(cargo, /apps\/dock/);
+    assert.doesNotMatch(cargo, /apps\/settings/);
+    assert.doesNotMatch(cargo, /spikes/);
+    assert.match(cargo, /license = "MIT"/);
   });
 
-  it("usa WH_MOUSE_LL e não instala hook de teclado — Win\\+número fica com o Explorer", () => {
-    assert.match(src, /WH_MOUSE_LL/);
-    assert.doesNotMatch(src, /WH_KEYBOARD_LL/);
-    assert.doesNotMatch(src, /RegisterHotKey/);
-    assert.match(src, /CallNextHookEx/);
+  it("CLI restaura a barra e aceita MUELLE_CONFIG_DIR", () => {
+    assert.match(mainRs, /--restore/);
+    assert.match(mainRs, /--quit/);
+    assert.match(mainRs, /--guard/);
+    assert.match(configRs, /MUELLE_CONFIG_DIR/);
+    assert.doesNotMatch(mainRs, /SHAppBarMessage/);
   });
 
-  it("engole error do stdin no helper (EPIPE)", () => {
-    const libSrc = fs.readFileSync(path.join(__dirname, "dock-lib.cjs"), "utf8");
-    assert.match(libSrc, /stdin\.on\("error"/);
-    assert.match(libSrc, /helperStdinWritable/);
+  it("o módulo liga o Muelle, restaura no crash e não usa vor-dock", () => {
+    assert.match(dockMain, /muelle\.exe/);
+    assert.match(dockMain, /--restore/);
+    assert.match(dockMain, /--quit/);
+    assert.match(dockMain, /disableDock/);
+    assert.match(dockMain, /helperCrashed/);
+    assert.match(dockMain, /timeout-visible/);
+    assert.match(dockMain, /MUELLE_CONFIG_DIR|muelleEnv/);
+    assert.match(dockMain, /não encolhe o workArea|Sem janela Electron|sem AppBar/);
+    assert.doesNotMatch(dockMain, /vor-dock/);
+    assert.doesNotMatch(dockMain, /BrowserWindow/);
+    assert.doesNotMatch(dockMain, /helperRestarts/);
+    assert.doesNotMatch(dockMain, /setTimeout\(\s*\(\)\s*=>\s*startHelper/);
+    assert.equal(fs.existsSync(path.join(root, "native", "vor-dock.cs")), false);
+    assert.equal(fs.existsSync(path.join(root, "scripts", "build-dock-helper.cjs")), false);
+    assert.equal(fs.existsSync(path.join(root, "dock.html")), false);
+    assert.equal(fs.existsSync(path.join(root, "src", "dock", "DockApp.tsx")), false);
   });
 
-  it("GetModuleHandle vem do kernel32 e o hook de rato só liga com edge on", () => {
-    assert.match(src, /\[DllImport\("kernel32\.dll"[^\n]*GetModuleHandle/);
-    assert.doesNotMatch(src, /\[DllImport\("user32\.dll"[^\n]*GetModuleHandle/);
-    assert.match(src, /MSG_HOOK_ON/);
-    assert.match(src, /MSG_HOOK_OFF/);
-    assert.match(src, /RequestMouseHook\(false\)/);
-    assert.match(src, /UnhookWindowsHookEx/);
-    assert.match(src, /catch \(Exception ex\)/);
-  });
-
-  it("refresca a lista de janelas com SetWinEventHook, sem poll", () => {
-    assert.match(src, /SetWinEventHook/);
-    assert.match(src, /EVENT_OBJECT_SHOW/);
-    assert.match(src, /WINEVENT_OUTOFCONTEXT/);
-    assert.match(src, /UnhookWinEvent/);
-  });
-
-  it("a janela Electron não reserva área e o auto-hide usa o delay do settings", () => {
-    assert.match(main, /dockWindowBounds/);
-    assert.match(main, /autoHideDelayMs/);
-    assert.match(main, /showInactive/);
-    assert.match(main, /powerMonitor/);
-    assert.match(main, /lock-screen/);
-    assert.match(main, /não encolhe o workArea/);
-    assert.match(main, /dipToScreenRect/);
-    assert.match(main, /screenToDipRect/);
-    assert.match(main, /pinsSeeded/);
-    assert.match(main, /showGen/);
-    assert.match(main, /creating/);
-    assert.match(main, /guardHelperPipes/);
-    assert.match(main, /disableDock/);
-    assert.match(main, /helperCrashed/);
-    assert.match(main, /confirmDockVisible/);
-    assert.match(main, /hideWindowsTaskbar/);
-    assert.match(main, /timeout-visible/);
-    assert.match(main, /painted/);
-    assert.match(main, /DOCK_APPEAR_TIMEOUT_MS/);
-    assert.doesNotMatch(main, /helperRestarts/);
-    assert.doesNotMatch(main, /setTimeout\(\s*\(\)\s*=>\s*startHelper/);
+  it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
     assert.match(settings, /id: 'dock'/);
     assert.match(settings, /dock-enabled/);
-    assert.match(settings, /150/);
+    assert.match(settings, /dock-icon/);
+    assert.match(settings, /dock-mag/);
+    assert.match(settings, /dock-autohide/);
+    assert.match(settings, /dock-position/);
+    assert.doesNotMatch(settings, /dock-lift/);
+    assert.doesNotMatch(settings, /dock-monitor/);
+    assert.match(settings, /Muelle/);
   });
 
-  it("o hook de rato não escreve no pipe e nunca engole o evento", () => {
-    const mouseCb = /static IntPtr MouseCallback[\s\S]*?static void ConsiderPoint/.exec(src);
-    assert.ok(mouseCb);
-    assert.doesNotMatch(mouseCb[0], /\bEmit\(/);
-    assert.match(mouseCb[0], /CallNextHookEx\(IntPtr\.Zero/);
-    assert.match(src, /MSG_MOUSE/);
-    assert.match(src, /EnableWindow/);
-    assert.match(src, /SWP_SHOWWINDOW/);
-    assert.match(src, /InvokeUi/);
+  it("CI Windows instala Rust e o build empacota muelle.exe", () => {
+    assert.match(buildScript, /cargo/);
+    assert.match(buildScript, /x86_64-pc-windows-msvc/);
+    assert.match(buildScript, /muelle\.exe/);
+    assert.match(pkg, /build-muelle\.cjs/);
+    assert.doesNotMatch(pkg, /build-dock-helper/);
+    assert.match(yml, /dtolnay\/rust-toolchain|rust-toolchain/);
+    assert.match(yml, /x86_64-pc-windows-msvc/);
+    assert.match(yml, /name: Unit tests\s+shell: bash/);
   });
 });
 
 describe("ci", () => {
   it("unit tests no workflow usam shell bash", () => {
-    const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "build-windows.yml"), "utf8");
+    const yml = fs.readFileSync(path.join(root, ".github", "workflows", "build-windows.yml"), "utf8");
     assert.match(yml, /name: Unit tests\s+shell: bash/);
   });
 });

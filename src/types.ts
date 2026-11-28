@@ -125,17 +125,18 @@ export interface DockPin {
 export interface DockSettings {
   enabled: boolean;
   iconSize: number;
-  /** Hover-lift estilo macOS, em px. Padrão 6. */
+  /** Guardado por compatibilidade; o Muelle não tem lift em px. */
   liftPx: number;
   /** Magnificação dos vizinhos no hover. Desligada por padrão. */
   magnification: boolean;
   autoHide: boolean;
-  /** Delay para esconder depois que o ponteiro sai, em ms. Padrão 150. */
+  /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. */
   autoHideDelayMs: number;
   position: "bottom" | "left" | "right";
+  /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
   monitor: "follow-mouse" | "primary";
   pins: DockPin[];
-  /** True depois da primeira semente da taskbar; pins vazio passa a ser intencional. */
+  /** True depois da primeira semente; pins vazio passa a ser intencional. */
   pinsSeeded?: boolean;
 }
 
