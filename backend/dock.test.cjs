@@ -320,6 +320,11 @@ describe("muelle vendorizado", () => {
     const menubar = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "menubar.rs"), "utf8");
     assert.match(menubar, /Action::HiddenIcons/);
     assert.match(menubar, /toggle_hidden_icons/);
+    assert.match(menubar, /fn compact_island_span/);
+    assert.match(menubar, /ISLAND_REST_FRACTION: f32 = 0\.18/);
+    assert.match(menubar, /look\.light = false/);
+    assert.match(menubar, /fn reserves\(&self\) -> bool \{\s*false/);
+    assert.doesNotMatch(menubar, /Theme::for_bar/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
@@ -340,6 +345,7 @@ describe("muelle vendorizado", () => {
     assert.match(settings, /Ocultar automaticamente/);
     assert.match(settings, /O Iniciar e a Pesquisa/);
     assert.match(settings, /Ilha \/ barra superior/);
+    assert.match(settings, /topo-centro/);
     assert.match(settings, /Mascote, tempo e uso de IA/);
   });
 
