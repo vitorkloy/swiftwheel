@@ -1,0 +1,78 @@
+# Teste visual da dock no runner Windows (não entra na PR #57).
+# workflow_dispatch: GitHub só lista a partir do default branch, por isso
+# o push nesta branch também dispara o job.
+
+name: Dock visual test
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: Optional note for this run
+        required: false
+        default: ""
+  push:
+    branches:
+      - cursor/dock-visual-test-82a0
+
+permissions:
+  contents: read
+
+jobs:
+  visual:
+    name: dock visual (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/muelle
+          prefix-key: muelle-win-x64-visual
+      - run: npm ci
+      - name: Build installer
+        shell: bash
+        run: |
+          npm run build
+          node scripts/run-electron-builder.mjs --win nsis --publish never
+        env:
+          ZENITH_BUILD_OUTPUT: build-out
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Install ffmpeg
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          ffmpeg -version
+      - name: Prepare desktop
+        shell: pwsh
+        run: |
+          powercfg /change monitor-timeout-ac 0
+          powercfg /change standby-timeout-ac 0
+          powercfg /change monitor-timeout-dc 0
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
+          Add-Type -AssemblyName System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "screen $($b.Width)x$($b.Height) at $($b.X),$($b.Y)"
+      - name: Run dock visual scenarios
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path build-out -Filter "SwiftWheel_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "installer not found in build-out" }
+          New-Item -ItemType Directory -Force -Path visual-out | Out-Null
+          Copy-Item $setup.FullName (Join-Path visual-out $setup.Name)
+          & scripts/dock-visual-test.ps1 -SetupExe $setup.FullName -OutDir (Join-Path $PWD "visual-out")
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dock-visual-test
+          path: visual-out/**
+          if-no-files-found: error
+          retention-days: 14

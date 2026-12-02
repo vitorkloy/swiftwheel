@@ -22,6 +22,8 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.os }})
+    # Esta branch só corre o teste visual (dock-visual-test.yml); não duplicar o matrix.
+    if: github.ref != 'refs/heads/cursor/dock-visual-test-82a0'
     strategy:
       fail-fast: false
       matrix:
