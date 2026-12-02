@@ -41,6 +41,12 @@ export const DEFAULT_DOCK: DockSettings = {
   autoHideDelayMs: 150,
   position: "bottom",
   monitor: "follow-mouse",
+  menuBar: false,
+  menuBarMusic: false,
+  menuBarIslandStyle: "notch",
+  menuBarAutoHide: false,
+  menuBarAllDisplays: false,
+  menuBarNotifications: false,
   pins: [],
   pinsSeeded: false,
 };

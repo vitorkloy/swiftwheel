@@ -153,8 +153,9 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
 `backend/bin/muelle.exe` (asarUnpack, como os helpers C#).
 
 - Ligar o módulo: grava `%APPDATA%\SwiftWheel\muelle\config.json` (via
-  `MUELLE_CONFIG_DIR`) e arranca `muelle.exe`. Menu bar, mascote, updates e
-  uso de IA ficam desligados para não haver duas UIs nem leitura de
+  `MUELLE_CONFIG_DIR`) e arranca `muelle.exe`. A ilha / barra superior é
+  opt-in (música + relógio/rede/volume/bateria; estilo notch ou bubble).
+  Mascote, updates e uso de IA ficam desligados: o Muelle não lê
   tokens/sessões de outros apps.
 - Desligar / sair: `muelle --quit` e `muelle --restore`.
 - Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).

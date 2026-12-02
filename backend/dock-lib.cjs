@@ -21,6 +21,12 @@ const DEFAULT_DOCK = {
   autoHideDelayMs: 150,
   position: "bottom",
   monitor: "follow-mouse",
+  menuBar: false,
+  menuBarMusic: false,
+  menuBarIslandStyle: "notch",
+  menuBarAutoHide: false,
+  menuBarAllDisplays: false,
+  menuBarNotifications: false,
   pins: [],
   pinsSeeded: false,
 };
@@ -57,6 +63,12 @@ function normalizeDockSettings(raw) {
     autoHideDelayMs: clamp(src.autoHideDelayMs, 0, 2000, DEFAULT_DOCK.autoHideDelayMs),
     position: "bottom",
     monitor: src.monitor === "primary" ? "primary" : "follow-mouse",
+    menuBar: src.menuBar === true,
+    menuBarMusic: src.menuBar === true,
+    menuBarIslandStyle: src.menuBarIslandStyle === "bubble" ? "bubble" : "notch",
+    menuBarAutoHide: src.menuBarAutoHide === true,
+    menuBarAllDisplays: src.menuBarAllDisplays === true,
+    menuBarNotifications: src.menuBarNotifications === true,
     pins,
     pinsSeeded: src.pinsSeeded === true,
   };
@@ -96,8 +108,8 @@ function muelleLanguage(language) {
 
 /**
  * Overlay das preferências do SwiftWheel no JSON camelCase do Muelle.
- * Barra de menu, mascote, extras, updates e uso de IA ficam desligados:
- * o Muelle não deve ler tokens/sessões de outros apps.
+ * Ilha/barra superior é opt-in (música + bandeja). Mascote, extras, updates
+ * e uso de IA ficam desligados: o Muelle não deve ler tokens/sessões.
  */
 function muelleConfigFromDock(settings, extras) {
   const cfg = normalizeDockSettings(settings);
@@ -106,6 +118,7 @@ function muelleConfigFromDock(settings, extras) {
   const magnifiedSize = magnification
     ? Math.min(160, Math.max(iconSize, Math.round(iconSize * 1.6)))
     : iconSize;
+  const island = cfg.menuBar === true;
   const mapped = {
     version: 1,
     autoHide: cfg.autoHide === true,
@@ -116,13 +129,14 @@ function muelleConfigFromDock(settings, extras) {
     dockPosition: "bottom",
     dockDensity: "compact",
     dockAutoHideSpeed: muelleAutoHideSpeed(cfg.autoHideDelayMs),
-    menuBar: false,
-    menuBarAutoHide: false,
+    menuBar: island,
+    menuBarAutoHide: island && cfg.menuBarAutoHide === true,
     menuBarSmartHide: false,
-    menuBarMusic: false,
+    menuBarMusic: island,
+    menuBarIslandStyle: cfg.menuBarIslandStyle === "bubble" ? "bubble" : "notch",
     menuBarSystemMonitor: false,
-    menuBarNotifications: false,
-    menuBarAllDisplays: false,
+    menuBarNotifications: island && cfg.menuBarNotifications === true,
+    menuBarAllDisplays: island && cfg.menuBarAllDisplays === true,
     aiUsage: false,
     accessoryBattery: false,
     weather: false,
@@ -156,7 +170,6 @@ function mergeMuelleConfig(existing, mapped) {
   Object.assign(next, mapped);
   next.dockPosition = "bottom";
   next.dockDensity = "compact";
-  next.menuBar = false;
   next.mascot = false;
   next.mascotAlwaysVisible = false;
   next.aiUsage = false;
@@ -167,7 +180,7 @@ function mergeMuelleConfig(existing, mapped) {
   next.weatherAutoCity = null;
   next.weatherCity = null;
   next.accessoryBattery = false;
-  next.menuBarMusic = false;
+  next.menuBarSystemMonitor = false;
   delete next.menuBarClockTarget;
   for (const key of Object.keys(next)) {
     if (looksLikeSecretKey(key)) delete next[key];

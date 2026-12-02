@@ -19,10 +19,36 @@ describe("dock-lib", () => {
     assert.equal(cfg.magnification, false);
     assert.equal(cfg.iconSize, 40);
     assert.equal(cfg.position, "bottom");
+    assert.equal(cfg.menuBar, false);
+    assert.equal(cfg.menuBarMusic, false);
+    assert.equal(cfg.menuBarIslandStyle, "notch");
+    assert.equal(cfg.menuBarAutoHide, false);
+    assert.equal(cfg.menuBarAllDisplays, false);
+    assert.equal(cfg.menuBarNotifications, false);
     assert.equal(lib.normalizeDockSettings({ position: "left" }).position, "bottom");
     assert.equal(lib.normalizeDockSettings({ position: "right" }).position, "bottom");
     assert.deepEqual(cfg.pins, []);
     assert.equal(cfg.pinsSeeded, false);
+  });
+
+  it("ilha nasce desligada em config antiga e aceita notch/bubble", () => {
+    const legacy = lib.normalizeDockSettings({ enabled: true, iconSize: 32 });
+    assert.equal(legacy.menuBar, false);
+    assert.equal(legacy.menuBarMusic, false);
+    const on = lib.normalizeDockSettings({
+      menuBar: true,
+      menuBarIslandStyle: "bubble",
+      menuBarAutoHide: true,
+      menuBarAllDisplays: true,
+      menuBarNotifications: true,
+    });
+    assert.equal(on.menuBar, true);
+    assert.equal(on.menuBarMusic, true);
+    assert.equal(on.menuBarIslandStyle, "bubble");
+    assert.equal(on.menuBarAutoHide, true);
+    assert.equal(on.menuBarAllDisplays, true);
+    assert.equal(on.menuBarNotifications, true);
+    assert.equal(lib.normalizeDockSettings({ menuBarIslandStyle: "weird" }).menuBarIslandStyle, "notch");
   });
 
   it("pins vazios depois de pinsSeeded não voltam à semente", () => {
@@ -65,6 +91,8 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.dockDensity, "compact");
     assert.equal(mapped.dockAutoHideSpeed, "normal");
     assert.equal(mapped.menuBar, false);
+    assert.equal(mapped.menuBarMusic, false);
+    assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.mascot, false);
     assert.equal(mapped.aiUsage, false);
     assert.equal(mapped.weather, false);
@@ -80,23 +108,34 @@ describe("muelle config mapping", () => {
     assert.equal(lib.muelleAutoHideSpeed(400), "smooth");
   });
 
-  it("pinsSeeded grava pinned; merge recusa chaves de segredo", () => {
+  it("pinsSeeded grava pinned; merge recusa chaves de segredo e trava só a IA", () => {
     const mapped = lib.muelleConfigFromDock({
       pinsSeeded: true,
       pins: [{ command: "C:\\\\Windows\\\\notepad.exe" }],
+      menuBar: true,
+      menuBarIslandStyle: "bubble",
     });
     assert.deepEqual(mapped.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
+    assert.equal(mapped.menuBar, true);
+    assert.equal(mapped.menuBarMusic, true);
+    assert.equal(mapped.menuBarIslandStyle, "bubble");
+    assert.equal(mapped.aiUsage, false);
     const merged = lib.mergeMuelleConfig({
       mascot: true,
-      menuBar: true,
+      menuBar: false,
+      menuBarMusic: false,
       aiUsage: true,
       apiToken: "nope",
       sessionCookie: "nope",
+      menuBarClockTarget: "C:\\\\Apps\\\\Calendar.lnk",
       pinned: ["old"],
     }, mapped);
     assert.equal(merged.mascot, false);
-    assert.equal(merged.menuBar, false);
+    assert.equal(merged.menuBar, true);
+    assert.equal(merged.menuBarMusic, true);
+    assert.equal(merged.menuBarIslandStyle, "bubble");
     assert.equal(merged.aiUsage, false);
+    assert.equal(merged.menuBarClockTarget, undefined);
     assert.equal(merged.apiToken, undefined);
     assert.equal(merged.sessionCookie, undefined);
     assert.deepEqual(merged.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
@@ -116,8 +155,17 @@ describe("muelle config mapping", () => {
     assert.equal(json.dockPosition, "bottom");
     assert.equal(json.dockDensity, "compact");
     assert.equal(json.menuBar, false);
+    assert.equal(json.menuBarMusic, false);
+    assert.equal(json.aiUsage, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
+    const island = lib.writeMuelleConfig(tmp, { menuBar: true, menuBarIslandStyle: "notch" }, { language: "pt" });
+    const islandJson = JSON.parse(fs.readFileSync(island, "utf8"));
+    assert.equal(islandJson.menuBar, true);
+    assert.equal(islandJson.menuBarMusic, true);
+    assert.equal(islandJson.menuBarIslandStyle, "notch");
+    assert.equal(islandJson.menuBarAllDisplays, false);
+    assert.equal(islandJson.aiUsage, false);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
@@ -259,13 +307,19 @@ describe("muelle vendorizado", () => {
     assert.match(settings, /dock-icon/);
     assert.match(settings, /dock-mag/);
     assert.match(settings, /dock-autohide/);
+    assert.match(settings, /dock-island/);
+    assert.match(settings, /dock-island-style/);
+    assert.match(settings, /Notch/);
+    assert.match(settings, /Bubble/);
     assert.doesNotMatch(settings, /dock-position/);
     assert.doesNotMatch(settings, /dock-lift/);
     assert.doesNotMatch(settings, /dock-monitor/);
+    assert.doesNotMatch(settings, /aiUsage/);
     assert.match(settings, /Muelle/);
     assert.match(settings, /Ocultar automaticamente/);
     assert.match(settings, /O Iniciar e a Pesquisa/);
-    assert.match(settings, /Relógio, rede, volume, bateria/);
+    assert.match(settings, /Ilha \/ barra superior/);
+    assert.match(settings, /Mascote, tempo e uso de IA/);
   });
 
   it("CI Windows instala Rust e o build empacota muelle.exe", () => {

@@ -136,6 +136,15 @@ export interface DockSettings {
   position: "bottom";
   /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
   monitor: "follow-mouse" | "primary";
+  /** Ilha / barra superior. Opt-in; desligada em configs já gravadas. */
+  menuBar: boolean;
+  /** Segue a ilha: música no Windows, sem credenciais. */
+  menuBarMusic: boolean;
+  menuBarIslandStyle: "notch" | "bubble";
+  menuBarAutoHide: boolean;
+  /** Só no monitor principal por padrão (o Vitor usa um). */
+  menuBarAllDisplays: boolean;
+  menuBarNotifications: boolean;
   pins: DockPin[];
   /** True depois da primeira semente; pins vazio passa a ser intencional. */
   pinsSeeded?: boolean;

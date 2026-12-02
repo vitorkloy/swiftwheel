@@ -1,7 +1,7 @@
 # Muelle vendorizado no SwiftWheel
 
 Cópia de [crafter-station/Muelle](https://github.com/crafter-station/Muelle) (MIT),
-commit `8505a709140162534ef234206ba3dd2f9faa0b0d` (v0.1.26).
+commit `8505a709140162534ef234206ba3dd2f9faa0b0d` (upstream v0.1.26; SwiftWheel 0.1.27).
 
 O SwiftWheel embute `muelle.exe` no instalador Windows e liga/desliga o processo
 pelo módulo Dock. O utilizador não instala o Muelle à parte.
@@ -22,5 +22,9 @@ O workspace Cargo ficou só com `crates/*` e `apps/dock`.
 4. Genie/bounce cobrem a união da janela e da dock (qualquer monitor).
 5. Área de estado à direita: relógio (Win+N), rede/volume/bateria (Win+A),
    overflow da bandeja (Win+B). Relógio 1×/minuto; resto por evento.
+6. Ilha / barra superior opt-in: música (o que o Windows reporta a tocar) +
+   relógio/rede/volume/bateria. Estilo notch ou bubble. Sem `aiUsage` e sem
+   ler tokens/sessões de outros apps (`usage/auth.rs` não é activado).
+7. `muelle --reload` pede à instância a correr que releia o `config.json`.
 
 A licença MIT original está em [LICENSE](LICENSE).
