@@ -862,26 +862,72 @@ fn is_start_host_exe(path: &str) -> bool {
         || name.eq_ignore_ascii_case("ShellExperienceHost.exe")
 }
 
+fn is_start_aumid(aumid: &str) -> bool {
+    let lower = aumid.to_ascii_lowercase();
+    lower.contains("startmenuexperiencehost")
+        || lower.contains("searchapp")
+        || lower.contains("searchhost")
+        || lower.contains("shellexperiencehost")
+}
+
+fn is_visible_start(hwnd: HWND) -> bool {
+    // SAFETY: Read-only visibility of a live window handle.
+    unsafe { IsWindowVisible(hwnd).as_bool() && !is_cloaked(hwnd) }
+}
+
 /// Start, Search, or the Windows 10 launcher: a screen-sized shell host
 /// that is not a full-screen app and should not hide the dock.
+///
+/// Win11 Start often lives in a `Windows.UI.Core.CoreWindow` owned by
+/// StartMenuExperienceHost, or is identified only by its AppUserModelID.
+/// Matching the process or AUMID is more reliable than the class name.
 #[must_use]
 pub fn is_start_menu(hwnd: HWND) -> bool {
     if hwnd.is_invalid() {
         return false;
     }
     let class = class_name(hwnd);
-    class == "ImmersiveLauncher"
-        || window_process_image(hwnd).is_some_and(|path| is_start_host_exe(&path))
+    if class == "ImmersiveLauncher" {
+        return true;
+    }
+    window_process_image(hwnd).is_some_and(|path| is_start_host_exe(&path))
+        || window_aumid(hwnd).is_some_and(|id| is_start_aumid(&id))
 }
 
-/// Start or Search is the window in front and actually on screen.
+/// A visible, uncloaked Start/Search host, if one is on screen.
+/// Win11 Start often uncloaks without becoming `GetForegroundWindow`.
+#[must_use]
+pub fn start_menu_window() -> Option<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` points to the HWND passed by `start_menu_window`.
+        unsafe {
+            if is_start_menu(hwnd) && is_visible_start(hwnd) {
+                *(found.0 as *mut HWND) = hwnd;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut found = HWND(std::ptr::null_mut());
+    // SAFETY: The HWND pointer remains valid until EnumWindows returns.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut found as isize));
+    }
+    (!found.is_invalid()).then_some(found)
+}
+
+/// Start or Search is actually on screen: either it is the foreground window
+/// or a Start host window is visible and uncloaked.
 #[must_use]
 pub fn start_menu_open() -> bool {
     // SAFETY: Read-only queries on the foreground window.
     unsafe {
         let front = GetForegroundWindow();
-        is_start_menu(front) && IsWindowVisible(front).as_bool() && !is_cloaked(front)
+        if is_start_menu(front) && is_visible_start(front) {
+            return true;
+        }
     }
+    start_menu_window().is_some()
 }
 
 /// The class of the window in front, to tell in the log what was there.

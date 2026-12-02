@@ -107,6 +107,16 @@ pub(super) unsafe extern "system" fn on_win_event(
         // SAFETY: A timer on our own window.
         unsafe { SetTimer(Some(main_window()), FULLSCREEN_TIMER, SYNC_DELAY_MS, None) };
     } else if event == EVENT_OBJECT_CLOAKED || event == EVENT_OBJECT_UNCLOAKED {
+        // Win11 Start typically uncloaks StartMenuExperienceHost instead of
+        // posting a new foreground window. Catch that so an auto-hidden dock
+        // stays visible while Start is open.
+        if tracker::is_start_menu(hwnd) {
+            if event == EVENT_OBJECT_UNCLOAKED {
+                with_app("menú Inicio", App::start_menu_opened);
+            } else {
+                with_app("menú Inicio", App::check_start_menu);
+            }
+        }
         // Shows the windows of the virtual desktop in front, as the Windows
         // taskbar does. A desktop switch cloaks many windows at once; the
         // timer turns the burst into one re-read.

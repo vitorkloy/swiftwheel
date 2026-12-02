@@ -236,6 +236,13 @@ describe("muelle vendorizado", () => {
     assert.equal(fs.existsSync(path.join(root, "dock.html")), false);
     assert.equal(fs.existsSync(path.join(root, "src", "dock", "DockApp.tsx")), false);
     assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs")), true);
+    const tracker = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "tracker.rs"), "utf8");
+    const events = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "events.rs"), "utf8");
+    const cluster = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs"), "utf8");
+    assert.match(tracker, /fn start_menu_window/);
+    assert.match(events, /EVENT_OBJECT_UNCLOAKED/);
+    assert.match(events, /start_menu_opened/);
+    assert.match(cluster, /glyph_or_text/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {

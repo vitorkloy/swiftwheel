@@ -306,12 +306,13 @@ impl App {
         Ok(())
     }
 
-    /// Start or Search came to the front: keep an auto-hidden dock visible
-    /// and reserve its strip so the flyout sits above it, not over it.
+    /// Start or Search came to the front (or uncloaked): keep an auto-hidden
+    /// dock visible and reserve its strip so the flyout sits above it, not over it.
+    ///
+    /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
+    /// uncloaks the host first. `check_start_menu` on START_TIMER closes us
+    /// again if no Start host is actually on screen.
     pub(super) fn start_menu_opened(&mut self) -> Result<()> {
-        if !tracker::start_menu_open() {
-            return Ok(());
-        }
         if self.start_open {
             self.raise_over_shell()?;
             return Ok(());

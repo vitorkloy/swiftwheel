@@ -251,6 +251,18 @@ impl Cluster {
         }
     }
 
+    fn glyph_or_text(
+        gfx: &Gfx,
+        symbol: char,
+        fallback: &str,
+        scale: f32,
+        ink: Ink,
+    ) -> Option<LabelBrush> {
+        gfx.glyph_brush(&[(symbol, 1.0)], scale, ink)
+            .ok()
+            .or_else(|| gfx.text_brush_sized(fallback, scale, 12.0, true, ink).ok())
+    }
+
     fn rebuild(
         &mut self,
         gfx: &Gfx,
@@ -272,29 +284,31 @@ impl Cluster {
         let px = |logical: f32| (logical * scale).round();
         let height = window_rect.height.max(1.0);
 
+        // Glyph fonts are missing on some Server SKUs; never fail the whole
+        // cluster — fall back to Segoe UI text so the reserved glass is not empty.
         let mut items: Vec<(LabelBrush, Action)> = Vec::new();
-        items.push((
-            gfx.glyph_brush(&[(glyph::HIDDEN_ICONS, 1.0)], scale, ink)?,
-            Action::Overflow,
-        ));
+        if let Some(brush) = Self::glyph_or_text(gfx, glyph::HIDDEN_ICONS, "^", scale, ink) {
+            items.push((brush, Action::Overflow));
+        }
         match snapshot.network {
             status::Network::Wifi { bars, has_internet } => {
-                items.push((
-                    gfx.wifi_brush(bars, has_internet, scale, ink)?,
-                    Action::QuickSettings,
-                ));
+                if let Some(brush) = gfx
+                    .wifi_brush(bars, has_internet, scale, ink)
+                    .ok()
+                    .or_else(|| gfx.text_brush_sized("Wi-Fi", scale, 10.0, true, ink).ok())
+                {
+                    items.push((brush, Action::QuickSettings));
+                }
             }
             status::Network::Ethernet => {
-                items.push((
-                    gfx.glyph_brush(&[(glyph::ETHERNET, 1.0)], scale, ink)?,
-                    Action::QuickSettings,
-                ));
+                if let Some(brush) = Self::glyph_or_text(gfx, glyph::ETHERNET, "LAN", scale, ink) {
+                    items.push((brush, Action::QuickSettings));
+                }
             }
             status::Network::Offline => {
-                items.push((
-                    gfx.glyph_brush(&[(glyph::OFFLINE, 1.0)], scale, ink)?,
-                    Action::QuickSettings,
-                ));
+                if let Some(brush) = Self::glyph_or_text(gfx, glyph::OFFLINE, "Net", scale, ink) {
+                    items.push((brush, Action::QuickSettings));
+                }
             }
         }
         if let Some(volume) = snapshot.volume {
@@ -303,26 +317,44 @@ impl Cluster {
             } else {
                 glyph::VOLUME[usize::from(volume.level.min(3))]
             };
-            items.push((
-                gfx.glyph_brush(&[(speaker, 1.0)], scale, ink)?,
-                Action::QuickSettings,
-            ));
+            let fallback = if volume.muted { "Mute" } else { "Vol" };
+            if let Some(brush) = Self::glyph_or_text(gfx, speaker, fallback, scale, ink) {
+                items.push((brush, Action::QuickSettings));
+            }
         }
         if let Some(battery) = snapshot.battery {
-            items.push((
-                gfx.battery_brush(
+            let label = format!("{}%", battery.percent);
+            if let Some(brush) = gfx
+                .battery_brush(
                     battery.percent,
                     battery.charging,
                     battery.saver,
                     scale,
                     ink,
-                )?,
-                Action::QuickSettings,
-            ));
+                )
+                .ok()
+                .or_else(|| gfx.text_brush_sized(&label, scale, 10.0, true, ink).ok())
+            {
+                items.push((brush, Action::QuickSettings));
+            }
         }
 
-        let time = gfx.text_brush_sized(&snapshot.time, scale, 11.0, true, ink)?;
-        let date = gfx.text_brush_sized(&snapshot.date, scale, 9.0, false, ink)?;
+        let time_text = if snapshot.time.is_empty() {
+            "00:00"
+        } else {
+            snapshot.time.as_str()
+        };
+        let date_text = if snapshot.date.is_empty() {
+            "—"
+        } else {
+            snapshot.date.as_str()
+        };
+        let time = gfx
+            .text_brush_sized(time_text, scale, 12.0, true, ink)
+            .or_else(|_| gfx.text_brush_sized(time_text, scale, 11.0, true, ink))?;
+        let date = gfx
+            .text_brush_sized(date_text, scale, 9.0, false, ink)
+            .or_else(|_| gfx.text_brush_sized(date_text, scale, 11.0, true, ink))?;
         let clock_width = time.width.max(date.width);
         let clock_height = time.height + date.height;
 
@@ -405,7 +437,10 @@ impl Cluster {
 
 fn format_locale(date: bool) -> String {
     use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    use windows::Win32::System::SystemInformation::GetLocalTime;
     let mut buffer = [0u16; 64];
+    // SAFETY: `buffer` lives for the call; 0.62 GetLocalTime returns SYSTEMTIME.
+    let now = unsafe { GetLocalTime() };
     let len = unsafe {
         if date {
             GetDateFormatEx(
@@ -426,7 +461,20 @@ fn format_locale(date: bool) -> String {
             )
         }
     };
-    String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize])
+    let written = len as i32;
+    let text = if written > 1 {
+        String::from_utf16_lossy(&buffer[..(written as usize - 1).min(buffer.len())])
+    } else {
+        String::new()
+    };
+    if !text.is_empty() {
+        return text;
+    }
+    if date {
+        format!("{:02}/{:02}", now.wDay, now.wMonth)
+    } else {
+        format!("{:02}:{:02}", now.wHour, now.wMinute)
+    }
 }
 
 fn clock_time() -> String {
@@ -462,5 +510,14 @@ mod tests {
         reserve(&mut dock, &metrics, DockEdge::Bottom);
         assert_eq!(dock.slots.len(), slots);
         assert!(dock.width > before);
+    }
+
+    #[test]
+    fn clock_fallback_is_never_empty() {
+        let time = clock_time();
+        let date = clock_date();
+        assert!(!time.is_empty(), "time {time:?}");
+        assert!(!date.is_empty(), "date {date:?}");
+        assert!(time.contains(':') || time.chars().any(|c| c.is_ascii_digit()));
     }
 }

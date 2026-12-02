@@ -1569,8 +1569,15 @@ fn text_font() -> windows::core::PCWSTR {
 
 /// The system icon font. Windows 10 has Segoe MDL2 Assets instead of Segoe
 /// Fluent Icons; the symbols the menu bar uses share the same code points.
+/// Server / LTSC SKUs often ship MDL2 without Fluent Icons — missing Fluent
+/// makes status glyphs paint as empty sprites.
 fn icon_font() -> windows::core::PCWSTR {
-    if muelle_shell::system::is_windows_11() {
+    use std::path::Path;
+    const FLUENT: &[&str] = &[
+        r"C:\Windows\Fonts\SegoeIcons.ttf",
+        r"C:\Windows\Fonts\Segoe Fluent Icons.ttf",
+    ];
+    if muelle_shell::system::is_windows_11() && FLUENT.iter().any(|path| Path::new(path).exists()) {
         w!("Segoe Fluent Icons")
     } else {
         w!("Segoe MDL2 Assets")
