@@ -23,8 +23,8 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_TIMER, SWITCHER_APPEAR, SWITCHER_ECHO,
-    SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
+    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_GRACE, START_TIMER, SWITCHER_APPEAR,
+    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -95,6 +95,13 @@ impl App {
             || !self.windows.iter().any(|window| window.hwnd == hwnd)
         {
             return Ok(());
+        }
+        // Disable this window's DWM transition now, not every tracked window
+        // on every sync: that killed open/close animations (a gray rectangle
+        // at the window's top-left, then an instant disappear).
+        set_window_transitions(hwnd, false);
+        if !self.calmed.contains(&hwnd) {
+            self.calmed.push(hwnd);
         }
         // The window has already vanished (its system transition is off):
         // the stand-in goes up before anything else, or the desktop shows.
@@ -249,6 +256,9 @@ impl App {
             let Some((from, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
                 continue;
             };
+            if (from.right - from.left).abs() < 8 || (from.bottom - from.top).abs() < 8 {
+                continue;
+            }
             if let Some(flight) = Flight::start(
                 &self.gfx,
                 hwnd,
@@ -306,13 +316,15 @@ impl App {
         Ok(())
     }
 
-    /// Start or Search came to the front (or uncloaked): keep an auto-hidden
-    /// dock visible and reserve its strip so the flyout sits above it, not over it.
+    /// Start or Search came to the front (or uncloaked), or the user pressed
+    /// Win (`HSHELL_TASKMAN`): keep an auto-hidden dock visible and reserve
+    /// its strip so the flyout sits above it, not over it.
     ///
     /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
-    /// uncloaks the host first. `check_start_menu` on START_TIMER closes us
-    /// again if no Start host is actually on screen.
+    /// uncloaks the host first. `check_start_menu` waits `START_GRACE` so a
+    /// false-negative detector does not hide the dock the same frame.
     pub(super) fn start_menu_opened(&mut self) -> Result<()> {
+        self.start_opened_at = Some(Instant::now());
         if self.start_open {
             self.raise_over_shell()?;
             return Ok(());
@@ -335,10 +347,18 @@ impl App {
     }
 
     pub(super) fn check_start_menu(&mut self) -> Result<()> {
-        if tracker::start_menu_open() {
+        if tracker::start_menu_open() || tracker::win_key_down() {
+            self.start_opened_at = Some(Instant::now());
             return self.raise_over_shell();
         }
+        if self
+            .start_opened_at
+            .is_some_and(|since| since.elapsed() < START_GRACE)
+        {
+            return Ok(());
+        }
         self.start_open = false;
+        self.start_opened_at = None;
         unsafe {
             let _ = KillTimer(Some(self.input), START_TIMER);
         }
@@ -560,14 +580,12 @@ impl App {
         {
             self.close_preview();
         }
-        let windows = &self.windows;
         self.last_rects
-            .retain(|hwnd, _| windows.iter().any(|window| window.hwnd == *hwnd));
+            .retain(|hwnd, _| self.windows.iter().any(|window| window.hwnd == *hwnd));
         let tracked: Vec<isize> = self.windows.iter().map(|window| window.hwnd).collect();
         for hwnd in tracked {
             self.remember_rect(hwnd);
         }
-        self.calm_windows();
         let running_before: Vec<String> = self
             .roster
             .apps()
@@ -629,6 +647,19 @@ impl App {
                 self.minimized.push(hwnd);
             }
         }
+        // Re-enable DWM transitions on windows that are no longer minimized
+        // so open/close animations play. Leave them off while minimized or
+        // flying so the genie stays the only minimize motion.
+        let minimized = &self.minimized;
+        let flights = &self.flights;
+        self.calmed.retain(|hwnd| {
+            let flying = flights.iter().any(|flight| flight.hwnd == *hwnd);
+            let keep = flying || minimized.contains(hwnd);
+            if !keep {
+                set_window_transitions(*hwnd, true);
+            }
+            keep && self.windows.iter().any(|window| window.hwnd == *hwnd)
+        });
         self.sync_thumbnails();
         let minimized = &self.minimized;
         self.snapshots.retain(|(hwnd, _)| minimized.contains(hwnd));
@@ -664,7 +695,7 @@ impl App {
     pub(super) fn on_foreground_changed(&mut self) -> Result<()> {
         self.close_preview();
         let foreground = tracker::foreground_window();
-        if tracker::is_start_menu(HWND(foreground as *mut _)) {
+        if tracker::is_start_menu(HWND(foreground as *mut _)) || tracker::start_menu_open() {
             return self.start_menu_opened();
         }
         if self.start_open {

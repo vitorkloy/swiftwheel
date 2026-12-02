@@ -31,7 +31,8 @@ use super::{
     BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CLOCK_TIMER, CONFIG_CHANGED,
     DOCK_MOVED, DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK,
     HIDE_TIMER, HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED,
-    HSHELL_WINDOWACTIVATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER,
+    HSHELL_TASKMAN, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER,
+    MASCOT_TIMER,
     Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
     PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK,
     SPI_SETWORKAREA, SPRING_TIMER, START_TIMER, STATUS_CHANGED, SWITCHER_TIMER, SYNC_DELAY_MS,
@@ -867,6 +868,11 @@ pub(super) unsafe extern "system" fn wndproc(
             unsafe { PostQuitMessage(0) };
         }
         _ if SHELL_HOOK.get() == Some(&msg) => match w.0 {
+            // Win key / Start. Fires even while an auto-hidden dock is off-screen,
+            // which FOREGROUND/UNCLOAK often miss until Start is already open.
+            HSHELL_TASKMAN => {
+                with_app("menú Inicio", App::start_menu_opened);
+            }
             // Changing the foreground window does not change the app list; it
             // can only enter or exit full-screen mode.
             HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED => {

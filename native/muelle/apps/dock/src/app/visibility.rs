@@ -83,6 +83,7 @@ impl App {
                 || self.drag.is_some()
                 || self.switching
                 || self.start_open
+                || tracker::win_key_down()
                 || self.preview.is_some()
                 || self.group_view.is_some())
         {

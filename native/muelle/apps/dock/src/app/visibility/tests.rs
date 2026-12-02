@@ -106,6 +106,7 @@ impl Fixture {
             spring_opened_group: false,
             switching: false,
             start_open: false,
+            start_opened_at: None,
             switch_started: Instant::now(),
             switch_ended: None,
             launched: Instant::now(),

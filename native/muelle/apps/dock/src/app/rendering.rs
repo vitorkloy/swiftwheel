@@ -488,7 +488,7 @@ impl App {
         if let Some(root) = self.stage.as_ref().map(|stage| stage.scene.root.clone())
             && let Err(error) = self.status.attach(&self.gfx, &root)
         {
-            muelle_shell::log::line(&format!("estado de la dock: {error:#}"));
+            self.status.note_error(&error);
         }
         self.update_smart_hiding()?;
         self.sync_badge_visuals()?;
@@ -694,7 +694,22 @@ impl App {
                 self.status
                     .paint(&self.gfx, crate::appearance::current(), scale, rect)
             {
-                muelle_shell::log::line(&format!("estado de la dock: {error:#}"));
+                if crate::status_cluster::composition_closed(&error) {
+                    if let Some(root) = self.stage.as_ref().map(|stage| stage.scene.root.clone()) {
+                        if let Err(attach_error) = self.status.attach(&self.gfx, &root) {
+                            self.status.note_error(&attach_error);
+                        } else if let Err(retry) = self.status.paint(
+                            &self.gfx,
+                            crate::appearance::current(),
+                            scale,
+                            rect,
+                        ) {
+                            self.status.note_error(&retry);
+                        }
+                    }
+                } else {
+                    self.status.note_error(&error);
+                }
             }
         }
         self.sync_weather();

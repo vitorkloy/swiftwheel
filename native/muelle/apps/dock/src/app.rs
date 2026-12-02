@@ -115,6 +115,11 @@ const HSHELL_WINDOWDESTROYED: usize = 2;
 const HSHELL_REDRAW: usize = 6;
 /// The keyboard language changed.
 const HSHELL_LANGUAGE: usize = 8;
+/// The user opened the task list / Start (Win key).
+const HSHELL_TASKMAN: usize = 7;
+/// Keep the dock up this long after Win/Start even if the host is not
+/// visible yet: Win11 uncloaks Start a few frames later.
+const START_GRACE: std::time::Duration = std::time::Duration::from_millis(450);
 /// `wParam` of WM_SETTINGCHANGE when the work area changes. The dock's own
 /// reservation causes this, so handling it would create a loop.
 const SPI_SETWORKAREA: usize = 0x002F;
@@ -750,6 +755,9 @@ pub(crate) struct App {
     switching: bool,
     /// Start or Search is in front; the dock stays up and reserves its strip.
     start_open: bool,
+    /// When Start was last seen (or Win was down). `check_start_menu` waits
+    /// `START_GRACE` after this before hiding, so a late host does not flash.
+    start_opened_at: Option<Instant>,
     switch_started: Instant,
     switch_ended: Option<Instant>,
     /// When the dock started (the update waits a little after it).

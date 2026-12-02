@@ -212,6 +212,7 @@ describe("muelle vendorizado", () => {
   it("CLI restaura a barra e aceita MUELLE_CONFIG_DIR", () => {
     assert.match(mainRs, /--restore/);
     assert.match(mainRs, /--quit/);
+    assert.match(mainRs, /--reload/);
     assert.match(mainRs, /--guard/);
     assert.match(configRs, /MUELLE_CONFIG_DIR/);
     assert.doesNotMatch(mainRs, /SHAppBarMessage/);
@@ -225,6 +226,7 @@ describe("muelle vendorizado", () => {
     assert.match(dockMain, /helperCrashed/);
     assert.match(dockMain, /timeout-visible/);
     assert.match(dockMain, /MUELLE_CONFIG_DIR|muelleEnv/);
+    assert.match(dockMain, /--reload/);
     assert.match(dockMain, /Sem janela Electron/);
     assert.match(installer, /muelle\.exe/);
     assert.doesNotMatch(dockMain, /vor-dock/);
@@ -238,11 +240,17 @@ describe("muelle vendorizado", () => {
     assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs")), true);
     const tracker = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "tracker.rs"), "utf8");
     const events = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "events.rs"), "utf8");
+    const activation = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "activation.rs"), "utf8");
     const cluster = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs"), "utf8");
     assert.match(tracker, /fn start_menu_window/);
+    assert.match(tracker, /fn win_key_down/);
     assert.match(events, /EVENT_OBJECT_UNCLOAKED/);
     assert.match(events, /start_menu_opened/);
+    assert.match(events, /HSHELL_TASKMAN/);
+    assert.match(activation, /START_GRACE/);
     assert.match(cluster, /glyph_or_text/);
+    assert.match(cluster, /forget_tree/);
+    assert.match(cluster, /0x8000_0013/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
@@ -255,6 +263,9 @@ describe("muelle vendorizado", () => {
     assert.doesNotMatch(settings, /dock-lift/);
     assert.doesNotMatch(settings, /dock-monitor/);
     assert.match(settings, /Muelle/);
+    assert.match(settings, /Ocultar automaticamente/);
+    assert.match(settings, /O Iniciar e a Pesquisa/);
+    assert.match(settings, /Relógio, rede, volume, bateria/);
   });
 
   it("CI Windows instala Rust e o build empacota muelle.exe", () => {

@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "muelle"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "chrono",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-config"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "serde",
  "serde_json",
@@ -751,11 +751,11 @@ dependencies = [
 
 [[package]]
 name = "muelle-core"
-version = "0.1.26"
+version = "0.1.27"
 
 [[package]]
 name = "muelle-shell"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "serde",
  "serde_json",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-weather"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "chrono",
  "reqwest",

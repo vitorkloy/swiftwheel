@@ -916,6 +916,18 @@ pub fn start_menu_window() -> Option<HWND> {
     (!found.is_invalid()).then_some(found)
 }
 
+/// Left or right Windows key is held. Used to reveal an auto-hidden dock
+/// the moment Win is pressed, before Start's host window exists.
+#[must_use]
+pub fn win_key_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+    // SAFETY: Read-only keyboard state.
+    unsafe {
+        GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
+    }
+}
+
 /// Start or Search is actually on screen: either it is the foreground window
 /// or a Start host window is visible and uncloaked.
 #[must_use]

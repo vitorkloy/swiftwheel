@@ -204,6 +204,8 @@ const PT: Record<string, string> = {
   'Scale the hovered icon and its neighbors. Off by default.': 'Aumenta o ícone sob o ponteiro e os vizinhos. Desligado por padrão.',
   'Auto-hide': 'Ocultar automaticamente',
   'Show when the pointer hits the edge. Does not reserve desktop space.': 'Aparece ao encostar na borda. Não reserva área de trabalho.',
+  'Show when the pointer hits the edge. Start and Search keep the dock visible and reserve its strip.': 'Aparece ao encostar na borda. O Iniciar e a Pesquisa mantêm a dock visível e reservam a faixa.',
+  'Always at the bottom. Clock, network, volume, battery and tray overflow sit on the right and open the native Windows flyouts. Menu bar, mascot and extras stay off. Win+number still goes to Explorer.': 'Sempre embaixo. Relógio, rede, volume, bateria e o transbordo da bandeja ficam à direita e abrem os painéis nativos do Windows. Barra de menu, mascote e extras ficam desligados. Win+número continua com o Explorer.',
   'Auto-hide delay': 'Atraso do auto-hide',
   'How long the Dock stays after the pointer leaves. Mapped to Muelle speed (fast / normal / smooth).': 'Quanto tempo a Dock fica visível depois que o ponteiro sai. Vira a velocidade do Muelle (rápida / normal / suave).',
   'Edge that holds the dock.': 'Borda onde fica a dock.',

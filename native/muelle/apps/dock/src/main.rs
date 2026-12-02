@@ -4,6 +4,7 @@
 //! - `muelle`                     starts or recovers the dock
 //! - `muelle --quit`              closes the running dock
 //! - `muelle --restore`           restores the Windows taskbar
+//! - `muelle --reload`            asks the running dock to reread its config
 //! - `muelle --autostart on|off`  enables or disables startup with Windows
 //! - `muelle --guard <pid>`       internal watchdog process
 //! - `muelle --usage-worker`      internal one-shot quota reader
@@ -87,6 +88,10 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["--reload"] => {
+            muelle_shell::dock_link::notify_config_changed();
+            Ok(())
+        }
         ["--autostart", "on"] => {
             let exe = env::current_exe().context("no se pudo localizar muelle.exe")?;
             Ok(autostart::set(Some(&exe.to_string_lossy()))?)
@@ -98,7 +103,7 @@ fn main() -> Result<()> {
         [accessories::FLAG, visibility] => accessories::worker_main(Some(visibility)),
         [accessories::USB_FLAG] => accessories::usb_worker_main(),
         [shell_work::FLAG] => shell_work::worker_main(),
-        _ => bail!("uso: muelle [--quit | --restore | --autostart on|off]"),
+        _ => bail!("uso: muelle [--quit | --restore | --reload | --autostart on|off]"),
     }
 }
 

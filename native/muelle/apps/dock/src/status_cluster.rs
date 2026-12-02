@@ -5,6 +5,8 @@
 //! reimplemented panel. The clock is rewritten once a minute; network and
 //! volume arrive through Windows callbacks, battery through power broadcasts.
 
+use std::time::{Duration, Instant};
+
 use anyhow::Result;
 use muelle_core::{
     frame::{DockEdge, Frame},
@@ -68,6 +70,7 @@ pub struct Cluster {
     placement: Option<Placement>,
     width: f32,
     height: f32,
+    logged_error: Option<Instant>,
 }
 
 impl Default for Cluster {
@@ -81,8 +84,24 @@ impl Default for Cluster {
             placement: None,
             width: 0.0,
             height: 0.0,
+            logged_error: None,
         }
     }
+}
+
+/// `IClosable` composition objects return this after `DesktopWindowTarget::SetRoot`
+/// replaces the previous tree (RO_E_CLOSED).
+const RO_E_CLOSED: windows::core::HRESULT = windows::core::HRESULT(0x8000_0013_u32 as i32);
+
+#[must_use]
+pub fn composition_closed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<windows::core::Error>()
+            .is_some_and(|err| err.code() == RO_E_CLOSED)
+            || cause.to_string().contains("0x80000013")
+            || cause.to_string().contains("already been closed")
+    })
 }
 
 fn length(icon: f32, edge: DockEdge) -> f32 {
@@ -176,17 +195,35 @@ impl Cluster {
         launcher::note_menu_bar_press();
     }
 
-    /// Parent the cluster under the dock scene after a rebuild.
+    /// Drop every composition object. `SetRoot` on the dock target closes the
+    /// previous tree, so a reused `root` is already disposed (0x80000013).
+    pub fn forget_tree(&mut self) {
+        self.root = None;
+        self.snapshot = None;
+        self.zones.clear();
+    }
+
+    /// Log a cluster failure at most once per half-minute so a closed visual
+    /// cannot fill `muelle.log` every frame.
+    pub fn note_error(&mut self, error: &anyhow::Error) {
+        let now = Instant::now();
+        if self
+            .logged_error
+            .is_some_and(|seen| now.saturating_duration_since(seen) < Duration::from_secs(30))
+        {
+            return;
+        }
+        self.logged_error = Some(now);
+        muelle_shell::log::line(&format!("estado de la dock: {error:#}"));
+    }
+
+    /// Parent a **new** cluster visual under the dock scene after a rebuild.
+    /// Never reuse `self.root`: `target.SetRoot` disposes the old tree.
     pub fn attach(&mut self, gfx: &Gfx, scene: &windows::UI::Composition::ContainerVisual) -> Result<()> {
-        let root = match &self.root {
-            Some(root) => root.clone(),
-            None => {
-                let root = gfx.compositor.CreateContainerVisual()?;
-                self.root = Some(root.clone());
-                root
-            }
-        };
+        self.forget_tree();
+        let root = gfx.compositor.CreateContainerVisual()?;
         scene.Children()?.InsertAtTop(&root)?;
+        self.root = Some(root);
         Ok(())
     }
 
@@ -232,9 +269,17 @@ impl Cluster {
             self.place_root(window_rect);
             return Ok(());
         }
-        self.rebuild(gfx, &snapshot, window_rect)?;
-        self.snapshot = Some(snapshot);
-        Ok(())
+        match self.rebuild(gfx, &snapshot, window_rect) {
+            Ok(()) => {
+                self.snapshot = Some(snapshot);
+                Ok(())
+            }
+            Err(error) if composition_closed(&error) => {
+                self.forget_tree();
+                Err(error)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn place_root(&self, rect: Rect) {
@@ -519,5 +564,12 @@ mod tests {
         assert!(!time.is_empty(), "time {time:?}");
         assert!(!date.is_empty(), "date {date:?}");
         assert!(time.contains(':') || time.chars().any(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn composition_closed_matches_ro_e_closed_text() {
+        let error = anyhow::anyhow!("estado: The given object has already been closed / disposed (0x80000013)");
+        assert!(composition_closed(&error));
+        assert!(!composition_closed(&anyhow::anyhow!("wifi offline")));
     }
 }

@@ -230,7 +230,12 @@ function installDock(ctx) {
       startHelper();
       return;
     }
-    dockLog("muelle já activo — config actualizada");
+    const reloaded = runMuelleOnce(["--reload"], 3000);
+    dockLog(
+      reloaded === 0
+        ? "muelle já activo — config recarregada"
+        : `muelle já activo — --reload código ${reloaded}`,
+    );
   };
 
   const attachPower = () => {
