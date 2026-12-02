@@ -24,7 +24,7 @@ use windows::{
                 GetShellWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
                 IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE,
                 SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-                SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
+                SWP_NOSIZE, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
                 ShowWindowAsync, SwitchToThisWindow, WM_CLOSE, WM_NULL, WS_EX_TOPMOST,
             },
         },

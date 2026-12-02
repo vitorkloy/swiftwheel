@@ -39,7 +39,7 @@ use windows::{
             },
         },
     },
-    core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
+    core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
 use crate::system::UiLanguage;
@@ -268,26 +268,30 @@ fn invoke_overflow_uia(hwnd: HWND) -> bool {
 }
 
 fn invoke_if_overflow(element: &IUIAutomationElement) -> bool {
-    let name = element
-        .CurrentName()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    let automation_id = element
-        .CurrentAutomationId()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    let class_name = element
-        .CurrentClassName()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    if !is_overflow_target(&name, &automation_id, &class_name) {
-        return false;
+    // SAFETY: COM queries on a live UIA element; failure yields empty strings.
+    unsafe {
+        let name = element
+            .CurrentName()
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let automation_id = element
+            .CurrentAutomationId()
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let class_name = element
+            .CurrentClassName()
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        if !is_overflow_target(&name, &automation_id, &class_name) {
+            return false;
+        }
+        let Ok(invoke) =
+            element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+        else {
+            return false;
+        };
+        invoke.Invoke().is_ok()
     }
-    let Ok(invoke) = element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-    else {
-        return false;
-    };
-    invoke.Invoke().is_ok()
 }
 
 fn click_notify_overflow() {
@@ -519,7 +523,8 @@ fn notify_icon_label(key: HKEY, subkey: PCWSTR) -> Option<String> {
 fn registry_sz(key: HKEY, subkey: PCWSTR, value: windows::core::PCWSTR) -> Option<String> {
     let mut buffer = [0u16; 520];
     let mut size = (buffer.len() * 2) as u32;
-    unsafe {
+    // SAFETY: Read-only; `buffer` lives for the call.
+    if unsafe {
         RegGetValueW(
             key,
             subkey,
@@ -529,7 +534,10 @@ fn registry_sz(key: HKEY, subkey: PCWSTR, value: windows::core::PCWSTR) -> Optio
             Some(buffer.as_mut_ptr().cast()),
             Some(&mut size),
         )
-        .ok()?;
+    }
+    .is_err()
+    {
+        return None;
     }
     let chars = (size as usize / 2).saturating_sub(1).min(buffer.len());
     let text = String::from_utf16_lossy(&buffer[..chars]);
