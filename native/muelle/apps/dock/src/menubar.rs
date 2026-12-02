@@ -3032,7 +3032,7 @@ impl MenuBar {
             && look.status.volume.is_some()
         {
             let span = volume_span_under((left + right) / 2.0, width, look.scale);
-            let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
+            let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), &look);
             let theme = look.popup_theme();
             let content = popup_surface(
                 gfx,
