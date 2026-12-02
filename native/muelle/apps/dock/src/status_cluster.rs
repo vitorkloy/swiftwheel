@@ -1,9 +1,11 @@
 //! Clock, network, volume, battery and tray overflow on the right of the dock.
 //!
 //! Replaces the Windows taskbar status corner while the dock is running.
-//! Clicks open the native flyouts (Win+N, Win+A, Win+B); nothing here is a
-//! reimplemented panel. The clock is rewritten once a minute; network and
-//! volume arrive through Windows callbacks, battery through power broadcasts.
+//! Clicks open the native flyouts (Win+N, Win+A, overflow chevron); nothing
+//! here is a reimplemented panel. The clock is rewritten once a minute;
+//! network and volume arrive through Windows callbacks, battery through
+//! power broadcasts. The `^` never sends Win+A: the press action is kept
+//! through release, and overflow is invoked on Explorer's chevron.
 
 use std::time::{Duration, Instant};
 
@@ -173,21 +175,34 @@ impl Cluster {
             .map(|(_, _, action)| *action)
     }
 
-    pub fn click(&self, point: POINT) {
-        let Some(action) = self.hit(point) else {
-            return;
-        };
-        let place = match self.placement {
-            Some(place) => place,
-            None => return,
-        };
+    /// Fires the action taken on press. Release must not re-hit: the `^` is
+    /// a few pixels from Wi-Fi, and a 2 px slip would open Quick Settings.
+    pub fn click_action(&self, action: Action) {
         match action {
             Action::Clock => launcher::open_notifications(),
             Action::QuickSettings => launcher::open_quick_settings(),
             Action::Overflow => {
-                let center = (place.bounds.left + place.bounds.right) / 2;
-                launcher::toggle_hidden_icons_above((center, place.bounds.top));
+                let anchor = self.overflow_anchor();
+                launcher::toggle_hidden_icons_above(anchor);
             }
+        }
+    }
+
+    fn overflow_anchor(&self) -> (i32, i32) {
+        let Some(place) = self.placement else {
+            return (0, 0);
+        };
+        if let Some((left, right, _)) = self
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Overflow)
+        {
+            (
+                place.bounds.left + ((*left + *right) / 2.0).round() as i32,
+                place.bounds.top,
+            )
+        } else {
+            (place.bounds.left + 16, place.bounds.top)
         }
     }
 
@@ -457,11 +472,16 @@ impl Cluster {
         divider.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ink_color)?)?;
         layers.InsertAtTop(&divider)?;
 
-        for (item, action) in &items {
+        for (index, (item, action)) in items.iter().enumerate() {
             let top = ((height - item.height) / 2.0).max(0.0);
             place_sprite(&layers, item, cursor, top)?;
-            self.zones
-                .push((cursor - px(2.0), cursor + item.width + px(2.0), *action));
+            let left = if index == 0 { 0.0 } else { cursor - px(2.0) };
+            let right = if *action == Action::Overflow {
+                cursor + item.width.max(px(18.0)) + gap * 0.5
+            } else {
+                cursor + item.width + px(2.0)
+            };
+            self.zones.push((left, right, *action));
             cursor += item.width + gap;
         }
 
@@ -571,5 +591,34 @@ mod tests {
         let error = anyhow::anyhow!("estado: The given object has already been closed / disposed (0x80000013)");
         assert!(composition_closed(&error));
         assert!(!composition_closed(&anyhow::anyhow!("wifi offline")));
+    }
+
+    #[test]
+    fn overflow_hit_is_left_of_quick_settings_and_anchor_is_the_chevron() {
+        let mut cluster = Cluster::default();
+        cluster.placement = Some(Placement {
+            bounds: RECT {
+                left: 100,
+                top: 10,
+                right: 300,
+                bottom: 50,
+            },
+        });
+        cluster.zones = vec![
+            (0.0, 24.0, Action::Overflow),
+            (26.0, 80.0, Action::QuickSettings),
+            (80.0, 200.0, Action::Clock),
+        ];
+        assert_eq!(
+            cluster.hit(POINT { x: 108, y: 20 }),
+            Some(Action::Overflow)
+        );
+        assert_eq!(
+            cluster.hit(POINT { x: 140, y: 20 }),
+            Some(Action::QuickSettings)
+        );
+        let (cx, cy) = cluster.overflow_anchor();
+        assert_eq!(cy, 10);
+        assert!(cx >= 100 && cx <= 124, "chevron centre {cx}");
     }
 }

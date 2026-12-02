@@ -2487,9 +2487,12 @@ impl MenuBar {
         // A second click on the speaker closes its slider, as macOS does.
         let volume_was_open = self.panel == Some(Island::Volume);
         self.dismiss_island(gfx)?;
+        // Last matching zone wins: the `^` is added after the status cluster
+        // to its right, so a slop overlap must not steal Overflow for QS.
         let hit = self
             .zones
             .iter()
+            .rev()
             .find(|(left, right, _)| x >= *left && x < *right);
         // Where a flyout opened from this item should hang: under its centre.
         let anchor = hit.map_or((0, 0), |(left, right, _)| {

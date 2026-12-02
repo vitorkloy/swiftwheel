@@ -6,7 +6,7 @@ use std::{
 use thiserror::Error;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
@@ -15,13 +15,13 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-                SendInput, VIRTUAL_KEY, VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N,
-                VK_S, VK_SPACE, VK_TAB, VK_V, VK_W,
+                SendInput, VIRTUAL_KEY, VK_A, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N,
+                VK_S, VK_TAB, VK_V, VK_W,
             },
             Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
-                GetShellWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+                GetShellWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
                 IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE,
                 SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
                 SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
@@ -37,6 +37,11 @@ use windows::{
 pub struct LaunchError {
     id: String,
     code: isize,
+}
+
+/// Escape, for dismissing a flyout we just opened by mistake (Quick Settings).
+pub(crate) fn tap_escape() {
+    tap(&[VK_ESCAPE]);
 }
 
 /// The dock never takes the focus, so Windows may refuse the foreground to the
@@ -270,37 +275,21 @@ pub fn show_desktop() {
     tap(&[VK_LWIN, VK_D]);
 }
 
-/// How long the taskbar takes to put the focus on its notification area.
-const HIDDEN_ICONS_DELAY: Duration = Duration::from_millis(250);
-/// How long Win+B may take to give the taskbar the focus at all; past it the
-/// key that opens the flyout is not sent, since it would reach another app.
-const HIDDEN_ICONS_FOCUS_WAIT: Duration = Duration::from_millis(800);
 /// How long the flyout is kept under the arrow while Windows finishes
 /// opening it (it may place it again during its animation).
 const HIDDEN_ICONS_HOLD: Duration = Duration::from_millis(1200);
-/// Space between the menu bar and the flyout, in physical pixels.
-const HIDDEN_ICONS_GAP: i32 = 6;
-/// The hidden-icons flyout: Windows 11, then Windows 10.
-const OVERFLOW_CLASSES: [PCWSTR; 2] = [
-    w!("TopLevelWindowForOverflowXamlIsland"),
-    w!("NotifyIconOverflowWindow"),
-];
 
-/// The notification area's hidden icons, the taskbar's "^" button: Win+B
-/// moves the focus to that button and Space opens it. Not Enter: the button
-/// opens on Enter's key-down, the flyout then puts the focus on its first
-/// icon, and Enter's key-up started that app (issue #52). Space opens it on
-/// its key-up, once the key is over. The taskbar itself
-/// stays invisible while Muelle runs; only its flyout shows. Windows offers
-/// no other way: the button is not exposed while the taskbar is hidden.
+/// The notification area's hidden icons, the taskbar's "^" button.
 ///
-/// Windows opens the flyout at the bottom of the screen, above where the
-/// taskbar would be, so it is then moved under the arrow that opened it:
-/// `anchor` is the arrow's centre and the bottom of the menu bar.
+/// Win+B then Space is not used: with the taskbar ghosted that chord focuses
+/// Quick Settings and opens it. The chevron is invoked through UI Automation
+/// or a posted click (see `overflow`). If Explorer still will not show its
+/// flyout, a local menu lists the hidden icons.
 ///
-/// A second click closes it, as with the taskbar's own button. Win+B with the
-/// flyout open would instead move the focus, and the pointer, to its first
-/// icon.
+/// Windows opens the native flyout at the bottom of the screen, so it is then
+/// moved under the arrow that opened it: `anchor` is the arrow's centre.
+///
+/// A second click closes it, as with the taskbar's own button.
 pub fn toggle_hidden_icons(anchor: (i32, i32)) {
     toggle_hidden_icons_at(anchor, false);
 }
@@ -313,7 +302,7 @@ pub fn toggle_hidden_icons_above(anchor: (i32, i32)) {
 
 fn toggle_hidden_icons_at(anchor: (i32, i32), above: bool) {
     let was_open = OVERFLOW_OPEN_AT_PRESS.swap(false, Ordering::Relaxed);
-    if let Some(flyout) = open_overflow() {
+    if let Some(flyout) = crate::overflow::flyout() {
         // SAFETY: Focuses the flyout so that Escape reaches it and not the
         // app the user was working in.
         unsafe {
@@ -321,7 +310,7 @@ fn toggle_hidden_icons_at(anchor: (i32, i32), above: bool) {
                 bring_to_front(flyout);
             }
             if GetForegroundWindow() == flyout {
-                tap(&[VK_ESCAPE]);
+                tap_escape();
             }
         }
         return;
@@ -330,29 +319,30 @@ fn toggle_hidden_icons_at(anchor: (i32, i32), above: bool) {
         // The press itself already dismissed it.
         return;
     }
-    // Win+B gives the hidden taskbar the focus on purpose: the dock must
-    // leave it there until Enter has opened the flyout.
     OPENING_HIDDEN_ICONS.store(true, Ordering::Relaxed);
-    tap(&[VK_LWIN, VK_B]);
-    let pressed = Instant::now();
-    // The rest waits on its own short-lived thread so the dock never sleeps.
-    std::thread::spawn(move || {
-        // Space goes only to the taskbar: in any other window it would press
-        // whatever has the focus there.
-        // SAFETY: Read-only lookup of the foreground window.
-        while !crate::taskbar::is_taskbar(unsafe { GetForegroundWindow() }) {
-            if pressed.elapsed() >= HIDDEN_ICONS_FOCUS_WAIT {
-                OPENING_HIDDEN_ICONS.store(false, Ordering::Relaxed);
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    if crate::overflow::request_native_overflow() {
+        hold_overflow_flyout(anchor, above);
+        return;
+    }
+    crate::overflow::dismiss_quick_settings();
+    OPENING_HIDDEN_ICONS.store(false, Ordering::Relaxed);
+    if crate::overflow::show_hidden_icons_menu(anchor, above) {
+        OPENING_HIDDEN_ICONS.store(true, Ordering::Relaxed);
+        if crate::overflow::request_native_overflow() {
+            hold_overflow_flyout(anchor, above);
+            return;
         }
-        std::thread::sleep(HIDDEN_ICONS_DELAY.saturating_sub(pressed.elapsed()));
-        tap(&[VK_SPACE]);
+        crate::overflow::dismiss_quick_settings();
+        OPENING_HIDDEN_ICONS.store(false, Ordering::Relaxed);
+    }
+}
+
+fn hold_overflow_flyout(anchor: (i32, i32), above: bool) {
+    std::thread::spawn(move || {
         let until = Instant::now() + HIDDEN_ICONS_HOLD;
         while Instant::now() < until {
-            if let Some(flyout) = open_overflow() {
-                keep_flyout(flyout, anchor, above);
+            if let Some(flyout) = crate::overflow::flyout() {
+                crate::overflow::place_flyout(flyout, anchor, above);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -360,7 +350,8 @@ fn toggle_hidden_icons_at(anchor: (i32, i32), above: bool) {
     });
 }
 
-/// From Win+B until the hidden-icons flyout has had time to open.
+/// While the overflow chevron is being invoked, so the dock does not steal
+/// the shell's focus mid-open.
 static OPENING_HIDDEN_ICONS: AtomicBool = AtomicBool::new(false);
 
 /// Whether the taskbar has the focus because Muelle is opening its
@@ -397,60 +388,7 @@ static OVERFLOW_OPEN_AT_PRESS: AtomicBool = AtomicBool::new(false);
 
 /// Call on mouse-button down over the menu bar, before its click.
 pub fn note_menu_bar_press() {
-    OVERFLOW_OPEN_AT_PRESS.store(open_overflow().is_some(), Ordering::Relaxed);
-}
-
-/// The hidden-icons flyout, if it is open.
-fn open_overflow() -> Option<HWND> {
-    OVERFLOW_CLASSES.iter().find_map(|&class| {
-        // SAFETY: Read-only window lookups.
-        unsafe {
-            FindWindowW(class, None)
-                .ok()
-                .filter(|&window| IsWindowVisible(window).as_bool())
-        }
-    })
-}
-
-fn keep_flyout(flyout: HWND, (center, edge): (i32, i32), above: bool) {
-    let Some(monitor) = crate::system::monitor_at(POINT { x: center, y: edge })
-        .or_else(crate::system::primary_monitor)
-    else {
-        return;
-    };
-    let mut rect = RECT::default();
-    // SAFETY: `rect` is a valid out parameter.
-    if unsafe { GetWindowRect(flyout, &mut rect) }.is_err() {
-        return;
-    }
-    let width = rect.right - rect.left;
-    let height = rect.bottom - rect.top;
-    let screen = monitor.screen;
-    let left = (center - width / 2).clamp(
-        screen.left + HIDDEN_ICONS_GAP,
-        (screen.right - HIDDEN_ICONS_GAP - width).max(screen.left),
-    );
-    let top = if above {
-        (edge - HIDDEN_ICONS_GAP - height).max(screen.top)
-    } else {
-        edge + HIDDEN_ICONS_GAP
-    };
-    if (rect.left, rect.top) == (left, top) {
-        return;
-    }
-    // SAFETY: Moves a window of the same user session; its size and
-    // z-order stay as Windows set them.
-    unsafe {
-        let _ = SetWindowPos(
-            flyout,
-            None,
-            left,
-            top,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
-    }
+    OVERFLOW_OPEN_AT_PRESS.store(crate::overflow::flyout().is_some(), Ordering::Relaxed);
 }
 
 pub fn reveal(path: &str) -> Result<(), LaunchError> {

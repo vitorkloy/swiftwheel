@@ -163,8 +163,9 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
   auto-hide e magnificação mapeiam para o JSON camelCase do Muelle. O delay em
   ms vira `dockAutoHideSpeed` (fast / normal / smooth); a densidade é compacta.
 - Relógio, rede, volume, bateria e overflow da bandeja ficam à direita da dock
-  e abrem Win+N / Win+A / Win+B. O Muelle reserva AppBar enquanto a dock está
-  visível (e quando o Iniciar está aberto) para o menu não a cobrir.
+  e abrem Win+N / Win+A / a bandeja de ícones ocultos (não Win+A no `^`).
+  O Muelle reserva AppBar enquanto a dock está visível (e quando o Iniciar
+  está aberto) para o menu não a cobrir.
 - Lift em px e “monitor follow-mouse” não existem no Muelle — saíram das
   Definições. Posição esquerda/direita também.
 

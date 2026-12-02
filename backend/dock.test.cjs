@@ -299,6 +299,27 @@ describe("muelle vendorizado", () => {
     assert.match(cluster, /glyph_or_text/);
     assert.match(cluster, /forget_tree/);
     assert.match(cluster, /0x8000_0013/);
+    assert.match(cluster, /fn click_action/);
+    assert.match(cluster, /overflow_anchor/);
+    const drag = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "drag.rs"), "utf8");
+    assert.match(drag, /status_press\.take\(\)/);
+    assert.match(drag, /click_action\(action\)/);
+    assert.doesNotMatch(drag, /status\.click\(point\)/);
+    const launcher = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "launcher.rs"), "utf8");
+    const overflow = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "overflow.rs"), "utf8");
+    assert.match(overflow, /request_native_overflow/);
+    assert.match(overflow, /IUIAutomation/);
+    assert.match(overflow, /NotifyIconOverflowButton/);
+    assert.match(overflow, /Mostrar ícones ocultos/);
+    assert.match(overflow, /is_overflow_target/);
+    assert.match(overflow, /Quick settings/);
+    assert.doesNotMatch(overflow, /VK_LWIN,\s*VK_A/);
+    assert.doesNotMatch(launcher, /tap\(\&\[VK_SPACE\]\)/);
+    assert.doesNotMatch(launcher, /tap\(\&\[VK_LWIN, VK_B\]\)/);
+    assert.match(launcher, /overflow::request_native_overflow/);
+    const menubar = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "menubar.rs"), "utf8");
+    assert.match(menubar, /Action::HiddenIcons/);
+    assert.match(menubar, /toggle_hidden_icons/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {

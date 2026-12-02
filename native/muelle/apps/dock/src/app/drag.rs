@@ -469,12 +469,8 @@ impl App {
     }
 
     pub(super) fn on_release(&mut self) -> Result<Option<Outside>> {
-        if let Some(_action) = self.status_press.take() {
-            let mut point = POINT::default();
-            unsafe {
-                let _ = GetCursorPos(&mut point);
-            }
-            self.status.click(point);
+        if let Some(action) = self.status_press.take() {
+            self.status.click_action(action);
             self.stop_drag_input();
             return Ok(None);
         }
