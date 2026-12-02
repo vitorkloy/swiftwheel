@@ -34,7 +34,7 @@ export const DEFAULT_PREVIEW: PreviewSettings = {
 
 export const DEFAULT_DOCK: DockSettings = {
   enabled: false,
-  iconSize: 48,
+  iconSize: 40,
   liftPx: 6,
   magnification: false,
   autoHide: true,

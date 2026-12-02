@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use muelle_core::{
     bounce,
     frame::{DockEdge, Frame as DockFrame},
-    layout::{ItemKind, Metrics, layout},
+    layout::{ItemKind, Metrics, Rect, layout},
     magnify::{Magnifier, magnify},
 };
 use muelle_shell::{
@@ -221,6 +221,7 @@ impl App {
         let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
         let make_layout = |metrics: &Metrics| {
             let mut dock = layout(&kinds, metrics);
+            crate::status_cluster::reserve(&mut dock, metrics, edge);
             if key.weather {
                 crate::weather::reserve(&mut dock, metrics, edge);
             }
@@ -248,9 +249,10 @@ impl App {
             dock = make_layout(&metrics);
         }
         dock.width = dock.width.round();
-        if !key.weather {
-            dock.elastic_width = dock.width;
-        }
+        // Magnification stretches the app strip only; status (and weather)
+        // stay a fixed trailing cluster.
+        let apps_width = layout(&kinds, &metrics).width.round();
+        dock.elastic_width = apps_width;
         dock.height = dock.height.round();
 
         self.entries = key.entries.clone();
@@ -282,8 +284,9 @@ impl App {
             DockEdge::Right => (screen.right as f32 - margin - dock.height, centred),
         };
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
-        // A hidden dock leaves the whole screen to maximized windows.
-        let strip = if self.config.hides_automatically() {
+        // Auto-hide normally leaves the work area alone. Start/Search needs
+        // the strip so the flyout sits above the dock, not over it.
+        let strip = if self.config.hides_automatically() && !self.start_open {
             0
         } else {
             (dock.height + 2.0 * margin) as i32
@@ -478,9 +481,15 @@ impl App {
             },
             slide_distance: dock.height + px(FLOAT_MARGIN) + room,
             weather_place: None,
+            status_place: None,
             layout: dock,
         };
         self.stage = Some(stage);
+        if let Some(root) = self.stage.as_ref().map(|stage| stage.scene.root.clone())
+            && let Err(error) = self.status.attach(&self.gfx, &root)
+        {
+            muelle_shell::log::line(&format!("estado de la dock: {error:#}"));
+        }
         self.update_smart_hiding()?;
         self.sync_badge_visuals()?;
         self.place_windows()?;
@@ -628,6 +637,11 @@ impl App {
             && stage.reorder.is_none()
             && drag.is_none();
         let slide = self.slide.value * stage.slide_distance;
+        let status_place =
+            crate::status_cluster::place(stage.frame, &stage.layout, stage.icon, state.right, slide);
+        let window_zone = stage.window_zone;
+        let scale = stage.scale;
+        stage.status_place = status_place;
         stage.weather_place = stage
             .key
             .weather
@@ -668,7 +682,53 @@ impl App {
                 self.thumbnails.place(hwnd, slot, corner, opacity);
             }
         }
+        self.status.set_placement(status_place);
+        if let Some(place) = status_place {
+            let rect = Rect {
+                x: (place.bounds.left - window_zone.left) as f32,
+                y: (place.bounds.top - window_zone.top) as f32,
+                width: (place.bounds.right - place.bounds.left) as f32,
+                height: (place.bounds.bottom - place.bounds.top) as f32,
+            };
+            if let Err(error) =
+                self.status
+                    .paint(&self.gfx, crate::appearance::current(), scale, rect)
+            {
+                muelle_shell::log::line(&format!("estado de la dock: {error:#}"));
+            }
+        }
         self.sync_weather();
         Ok(())
+    }
+
+    /// Re-apply the AppBar strip without rebuilding the scene: Start needs
+    /// the reservation as soon as it opens, auto-hide drops it again after.
+    pub(super) fn reserve_work_area(&mut self) -> Result<()> {
+        let hide = self.config.hides_automatically() && !self.start_open;
+        let Some((screen, edge, strip)) = self.stage.as_ref().map(|stage| {
+            let margin = (FLOAT_MARGIN * stage.scale).round();
+            let strip = if hide {
+                0
+            } else {
+                (stage.layout.height + 2.0 * margin) as i32
+            };
+            (stage.key.screen, stage.key.edge, strip)
+        }) else {
+            return Ok(());
+        };
+        if let Some(appbar) = &mut self.appbar {
+            let reservation = if hide {
+                primary_monitor().map_or(screen, |primary| primary.screen)
+            } else {
+                screen
+            };
+            let side = match edge {
+                DockEdge::Bottom => Edge::Bottom,
+                DockEdge::Left => Edge::Left,
+                DockEdge::Right => Edge::Right,
+            };
+            appbar.reserve(side, reservation, strip);
+        }
+        self.place_windows()
     }
 }

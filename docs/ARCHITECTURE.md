@@ -158,10 +158,14 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
   tokens/sessões de outros apps.
 - Desligar / sair: `muelle --quit` e `muelle --restore`.
 - Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).
-- Posição, `iconSize`, auto-hide e magnificação mapeiam para o JSON camelCase
-  do Muelle. O delay em ms vira `dockAutoHideSpeed` (fast / normal / smooth).
+- A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize` (padrão 40),
+  auto-hide e magnificação mapeiam para o JSON camelCase do Muelle. O delay em
+  ms vira `dockAutoHideSpeed` (fast / normal / smooth); a densidade é compacta.
+- Relógio, rede, volume, bateria e overflow da bandeja ficam à direita da dock
+  e abrem Win+N / Win+A / Win+B. O Muelle reserva AppBar enquanto a dock está
+  visível (e quando o Iniciar está aberto) para o menu não a cobrir.
 - Lift em px e “monitor follow-mouse” não existem no Muelle — saíram das
-  Definições.
+  Definições. Posição esquerda/direita também.
 
 O módulo nasce **desligado**: esconder a barra do Windows é opt-in, para um
 update não tirar a taskbar de quem já usa o SwiftWheel.

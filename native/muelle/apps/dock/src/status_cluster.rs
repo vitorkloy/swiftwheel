@@ -1,0 +1,468 @@
+//! Clock, network, volume, battery and tray overflow on the right of the dock.
+//!
+//! Replaces the Windows taskbar status corner while the dock is running.
+//! Clicks open the native flyouts (Win+N, Win+A, Win+B); nothing here is a
+//! reimplemented panel. The clock is rewritten once a minute; network and
+//! volume arrive through Windows callbacks, battery through power broadcasts.
+
+use anyhow::Result;
+use muelle_core::{
+    frame::{DockEdge, Frame},
+    layout::{Layout, Metrics, Rect},
+};
+use muelle_shell::{
+    launcher, status,
+    system::{self, Battery},
+};
+use windows::{
+    UI::{
+        Color,
+        Composition::{ContainerVisual, SpriteVisual},
+    },
+    Win32::Foundation::{POINT, RECT},
+};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::{
+    appearance::Look,
+    gfx::{Gfx, Ink, LabelBrush},
+};
+
+mod glyph {
+    pub const ETHERNET: char = '\u{E839}';
+    pub const OFFLINE: char = '\u{F384}';
+    pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    pub const MUTE: char = '\u{E74F}';
+    pub const HIDDEN_ICONS: char = '\u{E70E}';
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Clock,
+    QuickSettings,
+    Overflow,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placement {
+    pub bounds: RECT,
+}
+
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    light: bool,
+    scale: f32,
+    time: String,
+    date: String,
+    network: status::Network,
+    volume: Option<status::Volume>,
+    battery: Option<Battery>,
+}
+
+pub struct Cluster {
+    root: Option<ContainerVisual>,
+    network_watch: Option<status::NetworkWatch>,
+    audio: Option<status::AudioWatch>,
+    snapshot: Option<Snapshot>,
+    zones: Vec<(f32, f32, Action)>,
+    placement: Option<Placement>,
+    width: f32,
+    height: f32,
+}
+
+impl Default for Cluster {
+    fn default() -> Self {
+        Self {
+            root: None,
+            network_watch: None,
+            audio: None,
+            snapshot: None,
+            zones: Vec::new(),
+            placement: None,
+            width: 0.0,
+            height: 0.0,
+        }
+    }
+}
+
+fn length(icon: f32, edge: DockEdge) -> f32 {
+    icon * if edge.is_vertical() { 3.0 } else { 5.6 }
+}
+
+/// Reserve trailing glass for the status cluster. Not an app slot, so drag
+/// ids, previews and magnification stay on the roster.
+pub fn reserve(layout: &mut Layout, metrics: &Metrics, edge: DockEdge) {
+    layout.width += length(metrics.icon, edge)
+        + if layout.slots.is_empty() {
+            0.0
+        } else {
+            metrics.gap
+        };
+}
+
+pub fn place(frame: Frame, layout: &Layout, icon: f32, right: f32, slide: f32) -> Option<Placement> {
+    if !icon.is_finite() || icon < 1.0 || !right.is_finite() || !slide.is_finite() {
+        return None;
+    }
+    let padding = (layout.height - icon) / 2.0;
+    let width = length(icon, frame.edge);
+    let rect = frame.rect(Rect {
+        x: right - padding - width,
+        y: padding,
+        width,
+        height: icon,
+    });
+    let (dx, dy) = frame.outward(slide);
+    Some(Placement {
+        bounds: RECT {
+            left: (rect.x + dx).round() as i32,
+            top: (rect.y + dy).round() as i32,
+            right: (rect.x + dx).round() as i32 + rect.width.round() as i32,
+            bottom: (rect.y + dy).round() as i32 + rect.height.round() as i32,
+        },
+    })
+}
+
+impl Cluster {
+    pub fn watch(&mut self, hwnd: isize, message: u32) {
+        if self.network_watch.is_none() {
+            self.network_watch = status::NetworkWatch::new(hwnd, message);
+        }
+        if self.audio.is_none() {
+            self.audio = status::AudioWatch::new(hwnd, message);
+        }
+    }
+
+    pub fn contains(&self, point: POINT) -> bool {
+        self.placement.is_some_and(|place| {
+            point.x >= place.bounds.left
+                && point.x < place.bounds.right
+                && point.y >= place.bounds.top
+                && point.y < place.bounds.bottom
+        })
+    }
+
+    pub fn hit(&self, point: POINT) -> Option<Action> {
+        let place = self.placement?;
+        if !self.contains(point) {
+            return None;
+        }
+        let x = (point.x - place.bounds.left) as f32;
+        self.zones
+            .iter()
+            .find(|(left, right, _)| x >= *left && x < *right)
+            .map(|(_, _, action)| *action)
+    }
+
+    pub fn click(&self, point: POINT) {
+        let Some(action) = self.hit(point) else {
+            return;
+        };
+        let place = match self.placement {
+            Some(place) => place,
+            None => return,
+        };
+        match action {
+            Action::Clock => launcher::open_notifications(),
+            Action::QuickSettings => launcher::open_quick_settings(),
+            Action::Overflow => {
+                let center = (place.bounds.left + place.bounds.right) / 2;
+                launcher::toggle_hidden_icons_above((center, place.bounds.top));
+            }
+        }
+    }
+
+    pub fn note_press(&self) {
+        launcher::note_menu_bar_press();
+    }
+
+    /// Parent the cluster under the dock scene after a rebuild.
+    pub fn attach(&mut self, gfx: &Gfx, scene: &windows::UI::Composition::ContainerVisual) -> Result<()> {
+        let root = match &self.root {
+            Some(root) => root.clone(),
+            None => {
+                let root = gfx.compositor.CreateContainerVisual()?;
+                self.root = Some(root.clone());
+                root
+            }
+        };
+        scene.Children()?.InsertAtTop(&root)?;
+        Ok(())
+    }
+
+    pub fn set_placement(&mut self, placement: Option<Placement>) {
+        self.placement = placement;
+        if let (Some(root), Some(place)) = (&self.root, placement) {
+            let _ = root.SetOffset(Vector3 {
+                X: 0.0,
+                Y: 0.0,
+                Z: 0.0,
+            });
+            let _ = root.SetSize(Vector2 {
+                X: (place.bounds.right - place.bounds.left).max(1) as f32,
+                Y: (place.bounds.bottom - place.bounds.top).max(1) as f32,
+            });
+            // Screen placement is applied by the caller through the scene
+            // frame; keep size for hit testing even if offset is rewritten.
+            let _ = (root, place);
+        }
+    }
+
+    pub fn paint(
+        &mut self,
+        gfx: &Gfx,
+        look: Look,
+        scale: f32,
+        window_rect: Rect,
+    ) -> Result<()> {
+        let snapshot = Snapshot {
+            light: look.light,
+            scale,
+            time: clock_time(),
+            date: clock_date(),
+            network: status::network(),
+            volume: self.audio.as_mut().and_then(status::AudioWatch::volume),
+            battery: system::battery(),
+        };
+        if self.snapshot.as_ref() == Some(&snapshot)
+            && self.root.is_some()
+            && (self.width - window_rect.width).abs() < 0.5
+            && (self.height - window_rect.height).abs() < 0.5
+        {
+            self.place_root(window_rect);
+            return Ok(());
+        }
+        self.rebuild(gfx, &snapshot, window_rect)?;
+        self.snapshot = Some(snapshot);
+        Ok(())
+    }
+
+    fn place_root(&self, rect: Rect) {
+        if let Some(root) = &self.root {
+            let _ = root.SetOffset(Vector3 {
+                X: rect.x.round(),
+                Y: rect.y.round(),
+                Z: 0.0,
+            });
+            let _ = root.SetSize(Vector2 {
+                X: rect.width.round().max(1.0),
+                Y: rect.height.round().max(1.0),
+            });
+        }
+    }
+
+    fn rebuild(
+        &mut self,
+        gfx: &Gfx,
+        snapshot: &Snapshot,
+        window_rect: Rect,
+    ) -> Result<()> {
+        let root = match &self.root {
+            Some(root) => root.clone(),
+            None => {
+                let root = gfx.compositor.CreateContainerVisual()?;
+                self.root = Some(root.clone());
+                root
+            }
+        };
+        let layers = root.Children()?;
+        while layers.Count()? > 0 {
+            layers.RemoveAtTop()?;
+        }
+        let ink = if snapshot.light { Ink::Dark } else { Ink::Light };
+        let scale = snapshot.scale;
+        let px = |logical: f32| (logical * scale).round();
+        let height = window_rect.height.max(1.0);
+
+        let mut items: Vec<(LabelBrush, Action)> = Vec::new();
+        items.push((
+            gfx.glyph_brush(&[(glyph::HIDDEN_ICONS, 1.0)], scale, ink)?,
+            Action::Overflow,
+        ));
+        match snapshot.network {
+            status::Network::Wifi { bars, has_internet } => {
+                items.push((
+                    gfx.wifi_brush(bars, has_internet, scale, ink)?,
+                    Action::QuickSettings,
+                ));
+            }
+            status::Network::Ethernet => {
+                items.push((
+                    gfx.glyph_brush(&[(glyph::ETHERNET, 1.0)], scale, ink)?,
+                    Action::QuickSettings,
+                ));
+            }
+            status::Network::Offline => {
+                items.push((
+                    gfx.glyph_brush(&[(glyph::OFFLINE, 1.0)], scale, ink)?,
+                    Action::QuickSettings,
+                ));
+            }
+        }
+        if let Some(volume) = snapshot.volume {
+            let speaker = if volume.muted {
+                glyph::MUTE
+            } else {
+                glyph::VOLUME[usize::from(volume.level.min(3))]
+            };
+            items.push((
+                gfx.glyph_brush(&[(speaker, 1.0)], scale, ink)?,
+                Action::QuickSettings,
+            ));
+        }
+        if let Some(battery) = snapshot.battery {
+            items.push((
+                gfx.battery_brush(
+                    battery.percent,
+                    battery.charging,
+                    battery.saver,
+                    scale,
+                    ink,
+                )?,
+                Action::QuickSettings,
+            ));
+        }
+
+        let time = gfx.text_brush_sized(&snapshot.time, scale, 11.0, true, ink)?;
+        let date = gfx.text_brush_sized(&snapshot.date, scale, 9.0, false, ink)?;
+        let clock_width = time.width.max(date.width);
+        let clock_height = time.height + date.height;
+
+        let gap = px(6.0);
+        let pad = px(4.0);
+        let divider_w = px(1.0).max(1.0);
+        let mut cursor = pad + divider_w + gap;
+        self.zones.clear();
+
+        let place_sprite = |layers: &windows::UI::Composition::VisualCollection,
+                            item: &LabelBrush,
+                            left: f32,
+                            top: f32|
+         -> Result<SpriteVisual> {
+            let visual = gfx.compositor.CreateSpriteVisual()?;
+            visual.SetSize(Vector2 {
+                X: item.width,
+                Y: item.height,
+            })?;
+            visual.SetOffset(Vector3 {
+                X: left.round(),
+                Y: top.round(),
+                Z: 0.0,
+            })?;
+            visual.SetBrush(&item.brush)?;
+            layers.InsertAtTop(&visual)?;
+            Ok(visual)
+        };
+
+        let divider = gfx.compositor.CreateSpriteVisual()?;
+        divider.SetSize(Vector2 {
+            X: divider_w,
+            Y: (height * 0.62).round().max(1.0),
+        })?;
+        divider.SetOffset(Vector3 {
+            X: pad.round(),
+            Y: ((height - height * 0.62) / 2.0).round(),
+            Z: 0.0,
+        })?;
+        let ink_color = if snapshot.light {
+            Color {
+                A: 56,
+                R: 0,
+                G: 0,
+                B: 0,
+            }
+        } else {
+            Color {
+                A: 64,
+                R: 255,
+                G: 255,
+                B: 255,
+            }
+        };
+        divider.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ink_color)?)?;
+        layers.InsertAtTop(&divider)?;
+
+        for (item, action) in &items {
+            let top = ((height - item.height) / 2.0).max(0.0);
+            place_sprite(&layers, item, cursor, top)?;
+            self.zones
+                .push((cursor - px(2.0), cursor + item.width + px(2.0), *action));
+            cursor += item.width + gap;
+        }
+
+        let clock_top = ((height - clock_height) / 2.0).max(0.0);
+        let time_left = cursor + (clock_width - time.width) / 2.0;
+        let date_left = cursor + (clock_width - date.width) / 2.0;
+        place_sprite(&layers, &time, time_left, clock_top)?;
+        place_sprite(&layers, &date, date_left, clock_top + time.height)?;
+        self.zones
+            .push((cursor - px(2.0), cursor + clock_width + pad, Action::Clock));
+
+        self.width = cursor + clock_width + pad;
+        self.height = height;
+        self.place_root(window_rect);
+        Ok(())
+    }
+}
+
+fn format_locale(date: bool) -> String {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    let mut buffer = [0u16; 64];
+    let len = unsafe {
+        if date {
+            GetDateFormatEx(
+                None,
+                Default::default(),
+                None,
+                windows::core::w!("ddd d MMM"),
+                Some(&mut buffer),
+                None,
+            )
+        } else {
+            GetTimeFormatEx(
+                None,
+                TIME_NOSECONDS,
+                None,
+                None,
+                Some(&mut buffer),
+            )
+        }
+    };
+    String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize])
+}
+
+fn clock_time() -> String {
+    format_locale(false)
+}
+
+fn clock_date() -> String {
+    format_locale(true)
+}
+
+/// Milliseconds until the next local minute, so the clock is rewritten then
+/// rather than on a drifting 60 s interval.
+#[must_use]
+pub fn millis_until_next_minute() -> u32 {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let mut now = windows::Win32::System::SystemInformation::SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut now) };
+    let elapsed = u32::from(now.wSecond) * 1000 + u32::from(now.wMilliseconds);
+    (60_000 - elapsed).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muelle_core::layout::{ItemKind, layout};
+
+    #[test]
+    fn status_reserve_grows_the_trailing_width_not_the_slots() {
+        let metrics = Metrics::DEFAULT;
+        let mut dock = layout(&[ItemKind::Icon, ItemKind::Separator, ItemKind::Icon], &metrics);
+        let slots = dock.slots.len();
+        let before = dock.width;
+        reserve(&mut dock, &metrics, DockEdge::Bottom);
+        assert_eq!(dock.slots.len(), slots);
+        assert!(dock.width > before);
+    }
+}

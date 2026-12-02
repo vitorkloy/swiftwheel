@@ -105,6 +105,7 @@ impl Fixture {
             spring: None,
             spring_opened_group: false,
             switching: false,
+            start_open: false,
             switch_started: Instant::now(),
             switch_ended: None,
             launched: Instant::now(),
@@ -135,6 +136,8 @@ impl Fixture {
             mascot: None,
             companion: super::super::companion::State::default(),
             weather: super::super::weather::State::default(),
+            status: crate::status_cluster::Cluster::default(),
+            status_press: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,

@@ -2,8 +2,8 @@
 
 /**
  * Defaults e mapeamento SwiftWheel → config do Muelle (Rust, MIT).
- * Sem janela Electron e sem AppBar: o processo nativo desenha a dock e
- * esconde/restaura a barra do Windows.
+ * Sem janela Electron: o processo nativo desenha a dock, reserva AppBar
+ * e esconde/restaura a barra do Windows.
  */
 
 const fs = require("fs");
@@ -14,7 +14,7 @@ const MUELLE_CONFIG_FILE = "config.json";
 
 const DEFAULT_DOCK = {
   enabled: false,
-  iconSize: 48,
+  iconSize: 40,
   liftPx: 6,
   magnification: false,
   autoHide: true,
@@ -55,7 +55,7 @@ function normalizeDockSettings(raw) {
     magnification: src.magnification === true,
     autoHide: src.autoHide !== false,
     autoHideDelayMs: clamp(src.autoHideDelayMs, 0, 2000, DEFAULT_DOCK.autoHideDelayMs),
-    position: src.position === "left" || src.position === "right" ? src.position : "bottom",
+    position: "bottom",
     monitor: src.monitor === "primary" ? "primary" : "follow-mouse",
     pins,
     pinsSeeded: src.pinsSeeded === true,
@@ -113,7 +113,8 @@ function muelleConfigFromDock(settings, extras) {
     iconSize,
     magnification,
     magnifiedSize,
-    dockPosition: cfg.position,
+    dockPosition: "bottom",
+    dockDensity: "compact",
     dockAutoHideSpeed: muelleAutoHideSpeed(cfg.autoHideDelayMs),
     menuBar: false,
     menuBarAutoHide: false,
@@ -153,6 +154,8 @@ function mergeMuelleConfig(existing, mapped) {
     next[key] = value;
   }
   Object.assign(next, mapped);
+  next.dockPosition = "bottom";
+  next.dockDensity = "compact";
   next.menuBar = false;
   next.mascot = false;
   next.mascotAlwaysVisible = false;

@@ -82,6 +82,7 @@ impl App {
                 || self.hovering
                 || self.drag.is_some()
                 || self.switching
+                || self.start_open
                 || self.preview.is_some()
                 || self.group_view.is_some())
         {

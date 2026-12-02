@@ -4,7 +4,7 @@
  * Módulo Dock: processo nativo do Muelle (Rust) só no Windows.
  * Desligado: --quit + --restore para a barra do Windows voltar.
  * Se o processo morrer, restaura a barra, desliga o módulo e avisa.
- * Sem janela Electron, sem AppBar, sem injeção no explorer.
+ * Sem janela Electron e sem injeção no explorer. O Muelle reserva AppBar.
  */
 
 const fs = require("fs");

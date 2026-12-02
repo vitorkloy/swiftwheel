@@ -6,7 +6,7 @@ use std::{
 use thiserror::Error;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
@@ -302,6 +302,16 @@ const OVERFLOW_CLASSES: [PCWSTR; 2] = [
 /// flyout open would instead move the focus, and the pointer, to its first
 /// icon.
 pub fn toggle_hidden_icons(anchor: (i32, i32)) {
+    toggle_hidden_icons_at(anchor, false);
+}
+
+/// Same as [`toggle_hidden_icons`], with the flyout above `anchor` (a dock
+/// along the bottom edge).
+pub fn toggle_hidden_icons_above(anchor: (i32, i32)) {
+    toggle_hidden_icons_at(anchor, true);
+}
+
+fn toggle_hidden_icons_at(anchor: (i32, i32), above: bool) {
     let was_open = OVERFLOW_OPEN_AT_PRESS.swap(false, Ordering::Relaxed);
     if let Some(flyout) = open_overflow() {
         // SAFETY: Focuses the flyout so that Escape reaches it and not the
@@ -342,7 +352,7 @@ pub fn toggle_hidden_icons(anchor: (i32, i32)) {
         let until = Instant::now() + HIDDEN_ICONS_HOLD;
         while Instant::now() < until {
             if let Some(flyout) = open_overflow() {
-                keep_under(flyout, anchor);
+                keep_flyout(flyout, anchor, above);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -402,10 +412,10 @@ fn open_overflow() -> Option<HWND> {
     })
 }
 
-/// Moves `flyout` (keeping its size) so it hangs centred under `anchor`,
-/// inside the primary monitor. Does nothing once it is there.
-fn keep_under(flyout: HWND, (center, top): (i32, i32)) {
-    let Some(monitor) = crate::system::primary_monitor() else {
+fn keep_flyout(flyout: HWND, (center, edge): (i32, i32), above: bool) {
+    let Some(monitor) = crate::system::monitor_at(POINT { x: center, y: edge })
+        .or_else(crate::system::primary_monitor)
+    else {
         return;
     };
     let mut rect = RECT::default();
@@ -414,12 +424,17 @@ fn keep_under(flyout: HWND, (center, top): (i32, i32)) {
         return;
     }
     let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
     let screen = monitor.screen;
     let left = (center - width / 2).clamp(
         screen.left + HIDDEN_ICONS_GAP,
         (screen.right - HIDDEN_ICONS_GAP - width).max(screen.left),
     );
-    let top = top + HIDDEN_ICONS_GAP;
+    let top = if above {
+        (edge - HIDDEN_ICONS_GAP - height).max(screen.top)
+    } else {
+        edge + HIDDEN_ICONS_GAP
+    };
     if (rect.left, rect.top) == (left, top) {
         return;
     }

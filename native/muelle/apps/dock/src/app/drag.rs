@@ -469,6 +469,15 @@ impl App {
     }
 
     pub(super) fn on_release(&mut self) -> Result<Option<Outside>> {
+        if let Some(_action) = self.status_press.take() {
+            let mut point = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut point);
+            }
+            self.status.click(point);
+            self.stop_drag_input();
+            return Ok(None);
+        }
         let press = self.press.take();
         // Sample the release position too: the final WM_MOUSEMOVE can be
         // coalesced or delivered to another window outside this dock.
@@ -508,6 +517,7 @@ impl App {
     /// reached so far.
     pub(super) fn cancel_drag(&mut self) -> Result<()> {
         self.press = None;
+        self.status_press = None;
         self.group_was_open = None;
         self.ghost = None;
         self.stop_drag_input();

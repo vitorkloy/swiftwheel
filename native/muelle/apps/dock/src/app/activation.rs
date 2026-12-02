@@ -23,8 +23,8 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
-    SWITCHER_TIMER, SwitcherFollow,
+    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_TIMER, SWITCHER_APPEAR, SWITCHER_ECHO,
+    SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -306,6 +306,49 @@ impl App {
         Ok(())
     }
 
+    /// Start or Search came to the front: keep an auto-hidden dock visible
+    /// and reserve its strip so the flyout sits above it, not over it.
+    pub(super) fn start_menu_opened(&mut self) -> Result<()> {
+        if !tracker::start_menu_open() {
+            return Ok(());
+        }
+        if self.start_open {
+            self.raise_over_shell()?;
+            return Ok(());
+        }
+        self.start_open = true;
+        self.close_preview();
+        self.close_group_view();
+        // SAFETY: Timers on our own window.
+        unsafe {
+            SetTimer(Some(self.input), START_TIMER, SWITCHER_POLL_MS, None);
+            let _ = KillTimer(Some(self.input), HIDE_TIMER);
+        }
+        if !self.fullscreen {
+            self.slide.target = 0.0;
+            self.last_frame = Instant::now();
+        }
+        self.reserve_work_area()?;
+        self.raise_over_shell()?;
+        self.render()
+    }
+
+    pub(super) fn check_start_menu(&mut self) -> Result<()> {
+        if tracker::start_menu_open() {
+            return self.raise_over_shell();
+        }
+        self.start_open = false;
+        unsafe {
+            let _ = KillTimer(Some(self.input), START_TIMER);
+        }
+        self.reserve_work_area()?;
+        self.hide_if_unused()
+    }
+
+    pub(super) fn raise_over_shell(&mut self) -> Result<()> {
+        self.place_windows()
+    }
+
     pub(super) fn check_task_switcher(&mut self) -> Result<()> {
         let open = match tracker::task_switcher_state() {
             Some(shown) => shown || self.switch_started.elapsed() < SWITCHER_APPEAR,
@@ -524,6 +567,13 @@ impl App {
             self.remember_rect(hwnd);
         }
         self.calm_windows();
+        let running_before: Vec<String> = self
+            .roster
+            .apps()
+            .into_iter()
+            .filter(|app| app.running)
+            .map(|app| app.id)
+            .collect();
         let recent_before = self.roster.recent().to_vec();
         let mut refined = false;
         for window in &self.windows {
@@ -582,6 +632,13 @@ impl App {
         let minimized = &self.minimized;
         self.snapshots.retain(|(hwnd, _)| minimized.contains(hwnd));
 
+        if self.started {
+            for app in self.roster.apps() {
+                if app.running && !running_before.iter().any(|id| id == &app.id) {
+                    self.start_bounce(app.id, None);
+                }
+            }
+        }
         if changed || self.minimized != minimized_before {
             self.refresh()?;
         }
@@ -606,6 +663,12 @@ impl App {
     pub(super) fn on_foreground_changed(&mut self) -> Result<()> {
         self.close_preview();
         let foreground = tracker::foreground_window();
+        if tracker::is_start_menu(HWND(foreground as *mut _)) {
+            return self.start_menu_opened();
+        }
+        if self.start_open {
+            self.check_start_menu()?;
+        }
         let identity_changed = self.tracker.refresh_browser(foreground);
         self.flights.retain(|flight| flight.is_current(foreground));
         if identity_changed {

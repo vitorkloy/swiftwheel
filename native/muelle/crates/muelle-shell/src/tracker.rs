@@ -505,7 +505,11 @@ pub fn foreground_is_fullscreen(screen: RECT) -> bool {
     // SAFETY: Read-only queries on the foreground window.
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid() || is_desktop(hwnd) || is_task_switcher(hwnd) {
+        if hwnd.is_invalid()
+            || is_desktop(hwnd)
+            || is_task_switcher(hwnd)
+            || is_start_menu(hwnd)
+        {
             return false;
         }
         // A window that is not on screen covers nothing. Right after signing
@@ -842,6 +846,44 @@ pub fn is_program(path: &str) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case(".exe"))
 }
 
+fn window_process_image(hwnd: HWND) -> Option<String> {
+    let mut pid = 0u32;
+    // SAFETY: Read-only process id of a live window; 0 is ignored.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    (pid != 0).then(|| process_image(pid)).flatten()
+}
+
+fn is_start_host_exe(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    name.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
+        || name.eq_ignore_ascii_case("SearchHost.exe")
+        || name.eq_ignore_ascii_case("ShellExperienceHost.exe")
+}
+
+/// Start, Search, or the Windows 10 launcher: a screen-sized shell host
+/// that is not a full-screen app and should not hide the dock.
+#[must_use]
+pub fn is_start_menu(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let class = class_name(hwnd);
+    class == "ImmersiveLauncher"
+        || window_process_image(hwnd).is_some_and(|path| is_start_host_exe(&path))
+}
+
+/// Start or Search is the window in front and actually on screen.
+#[must_use]
+pub fn start_menu_open() -> bool {
+    // SAFETY: Read-only queries on the foreground window.
+    unsafe {
+        let front = GetForegroundWindow();
+        is_start_menu(front) && IsWindowVisible(front).as_bool() && !is_cloaked(front)
+    }
+}
+
 /// The class of the window in front, to tell in the log what was there.
 pub fn foreground_class() -> String {
     // SAFETY: Reads the foreground window handle.
@@ -887,6 +929,19 @@ mod browser_identity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_host_exes_are_the_windows_shell_hosts() {
+        assert!(is_start_host_exe(
+            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+        ));
+        assert!(is_start_host_exe(r"C:\Windows\SystemApps\SearchHost.exe"));
+        assert!(is_start_host_exe(
+            r"C:\Windows\SystemApps\ShellExperienceHost.exe"
+        ));
+        assert!(!is_start_host_exe(r"C:\Windows\explorer.exe"));
+        assert!(!is_start_host_exe(r"C:\Program Files\App\app.exe"));
+    }
 
     #[test]
     fn a_running_program_is_found_by_its_full_path() -> std::io::Result<()> {

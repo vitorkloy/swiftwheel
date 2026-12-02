@@ -17,5 +17,10 @@ O workspace Cargo ficou só com `crates/*` e `apps/dock`.
 1. `Cargo.toml`: `members` sem `apps/settings/src-tauri` nem `spikes`.
 2. `crates/muelle-config`: `MUELLE_CONFIG_DIR` aponta o `config.json` para a
    pasta de dados do SwiftWheel, em vez de `%APPDATA%\Muelle`.
+3. Iniciar/Pesquisar revelam a dock e reservam AppBar; Start não conta como
+   ecrã inteiro.
+4. Genie/bounce cobrem a união da janela e da dock (qualquer monitor).
+5. Área de estado à direita: relógio (Win+N), rede/volume/bateria (Win+A),
+   overflow da bandeja (Win+B). Relógio 1×/minuto; resto por evento.
 
 A licença MIT original está em [LICENSE](LICENSE).

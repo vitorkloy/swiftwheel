@@ -132,7 +132,8 @@ export interface DockSettings {
   autoHide: boolean;
   /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. */
   autoHideDelayMs: number;
-  position: "bottom" | "left" | "right";
+  /** Sempre embaixo. Valores antigos left/right são migrados. */
+  position: "bottom";
   /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
   monitor: "follow-mouse" | "primary";
   pins: DockPin[];

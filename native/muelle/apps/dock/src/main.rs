@@ -33,6 +33,7 @@ mod overlays;
 mod recovery;
 mod scene;
 mod shell_work;
+mod status_cluster;
 mod strings;
 mod thumbnails;
 mod usage;

@@ -1077,25 +1077,14 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         },
         {
           key: 'dock-autohide', group: 'Dock', title: 'Auto-hide',
-          description: 'Show when the pointer hits the edge. Does not reserve desktop space.',
+          description: 'Show when the pointer hits the edge. Start and Search keep the dock visible and reserve its strip.',
           kind: 'bool', enabled: dock.autoHide,
           onToggle: () => updateDock({ autoHide: !dock.autoHide }),
         },
         range('dock-delay', 'Dock', 'Auto-hide delay', 'How long the Dock stays after the pointer leaves. Mapped to Muelle speed (fast / normal / smooth).',
           dock.autoHideDelayMs, 0, 800, (value) => updateDock({ autoHideDelayMs: value }), (value) => `${Math.round(value)} ms`, 10),
         {
-          key: 'dock-position', group: 'Dock', title: 'Position',
-          description: 'Edge that holds the dock.',
-          kind: 'segmented', current: dock.position,
-          choices: [
-            { value: 'bottom', label: 'Bottom' },
-            { value: 'left', label: 'Left' },
-            { value: 'right', label: 'Right' },
-          ],
-          onChange: (value) => updateDock({ position: value as DockSettings['position'] }),
-        },
-        {
-          key: 'dock-note', group: 'Dock', title: 'Muelle draws the dock. Menu bar, mascot and extras stay off. Win+number still goes to Explorer.',
+          key: 'dock-note', group: 'Dock', title: 'Always at the bottom. Clock, network, volume, battery and tray overflow sit on the right and open the native Windows flyouts. Menu bar, mascot and extras stay off. Win+number still goes to Explorer.',
           kind: 'note',
         },
       ],

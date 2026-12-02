@@ -252,6 +252,7 @@ pub fn run() -> Result<()> {
             spring: None,
             spring_opened_group: false,
             switching: false,
+            start_open: false,
             switch_started: Instant::now(),
             switch_ended: None,
             launched: Instant::now(),
@@ -282,6 +283,8 @@ pub fn run() -> Result<()> {
             mascot: None,
             companion: super::companion::State::default(),
             weather: super::weather::State::default(),
+            status: crate::status_cluster::Cluster::default(),
+            status_press: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -297,6 +300,16 @@ pub fn run() -> Result<()> {
             muelle_shell::dock_link::CONFIG_CHANGED,
         ));
         MAIN_WINDOW.store(visual.0 as isize, Ordering::Relaxed);
+        app.status.watch(visual.0 as isize, super::STATUS_CHANGED);
+        // SAFETY: Clock timer on our own input window; first fire at the next minute.
+        unsafe {
+            SetTimer(
+                Some(input),
+                super::CLOCK_TIMER,
+                crate::status_cluster::millis_until_next_minute(),
+                None,
+            );
+        }
         // The dock inherits the "ignore Ctrl+C" attribute from its parent
         // (some tools enable it), so clear it to ensure Ctrl+C is handled.
         let _ = SetConsoleCtrlHandler(None, false);

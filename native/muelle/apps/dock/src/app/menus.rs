@@ -246,7 +246,10 @@ impl App {
         }
         self.close_preview();
         self.close_group_view();
-        if self.pointer_at_click()?.is_none() {
+        let Some(at) = self.pointer_at_click()? else {
+            return Ok(None);
+        };
+        if self.status.contains(at) {
             return Ok(None);
         }
         let Some(stage) = &self.stage else {

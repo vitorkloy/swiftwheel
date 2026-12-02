@@ -28,15 +28,15 @@ use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction};
 
 use super::{
     APP_BADGES_CHANGED, APPBAR_CALLBACK, ASSETS_DELAY_MS, ASSETS_READY, ASSETS_TIMER, App,
-    BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CONFIG_CHANGED, DOCK_MOVED,
-    DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER,
-    HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
-    HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, Outside,
-    PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
+    BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CLOCK_TIMER, CONFIG_CHANGED,
+    DOCK_MOVED, DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK,
+    HIDE_TIMER, HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED,
+    HSHELL_WINDOWACTIVATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER,
+    Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
     PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK,
-    SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
-    UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    SPI_SETWORKAREA, SPRING_TIMER, START_TIMER, STATUS_CHANGED, SWITCHER_TIMER, SYNC_DELAY_MS,
+    SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN,
+    TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -85,6 +85,8 @@ pub(super) unsafe extern "system" fn on_win_event(
     } else if event == EVENT_SYSTEM_FOREGROUND {
         if tracker::is_task_switcher(hwnd) {
             with_app("Alt+Tab", App::task_switcher_opened);
+        } else if tracker::is_start_menu(hwnd) {
+            with_app("menú Inicio", App::start_menu_opened);
         } else if taskbar::is_hidden(hwnd) && !launcher::opening_hidden_icons() {
             with_app("barra de tareas oculta", App::leave_hidden_taskbar);
         } else if !tracker::is_switch_transient(hwnd) {
@@ -679,6 +681,24 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == SWITCHER_TIMER => {
             with_app("Alt+Tab", App::check_task_switcher);
         }
+        WM_TIMER if w.0 == START_TIMER => {
+            with_app("menú Inicio", App::check_start_menu);
+        }
+        WM_TIMER if w.0 == CLOCK_TIMER => {
+            with_app("reloj de la dock", |app| {
+                // SAFETY: Clock timer on our own window; re-aimed at the next minute.
+                unsafe {
+                    SetTimer(
+                        Some(app.input),
+                        CLOCK_TIMER,
+                        crate::status_cluster::millis_until_next_minute(),
+                        None,
+                    );
+                }
+                app.render()
+            });
+        }
+        STATUS_CHANGED => with_app("estado de la dock", App::render),
         WM_TIMER if w.0 == FULLSCREEN_TIMER => {
             with_app("pantalla completa", App::update_fullscreen);
         }
@@ -776,7 +796,10 @@ pub(super) unsafe extern "system" fn wndproc(
         TASKBAR_TAKEN => with_app("reserva de espacio", |app| {
             app.taskbar_taken(w.0 != 0, l.0 != 0)
         }),
-        0x001E => with_app("horario del clima", App::weather_resumed), // WM_TIMECHANGE
+        0x001E => with_app("horario", |app| {
+            app.weather_resumed()?;
+            app.render()
+        }),
         WM_POWERBROADCAST if w.0 == 4 => {
             // PBT_APMSUSPEND
             with_app("suspender clima", |app| {

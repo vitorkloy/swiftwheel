@@ -11,13 +11,16 @@ const prefs = require("./prefs.cjs");
 const root = path.join(__dirname, "..");
 
 describe("dock-lib", () => {
-  it("defaults: desligada, auto-hide, sem magnificação, embaixo", () => {
+  it("defaults: desligada, auto-hide, sem magnificação, embaixo, ícone 40", () => {
     const cfg = lib.normalizeDockSettings(undefined);
     assert.equal(cfg.enabled, false);
     assert.equal(cfg.autoHide, true);
     assert.equal(cfg.autoHideDelayMs, 150);
     assert.equal(cfg.magnification, false);
+    assert.equal(cfg.iconSize, 40);
     assert.equal(cfg.position, "bottom");
+    assert.equal(lib.normalizeDockSettings({ position: "left" }).position, "bottom");
+    assert.equal(lib.normalizeDockSettings({ position: "right" }).position, "bottom");
     assert.deepEqual(cfg.pins, []);
     assert.equal(cfg.pinsSeeded, false);
   });
@@ -44,7 +47,7 @@ describe("dock-lib", () => {
 });
 
 describe("muelle config mapping", () => {
-  it("mapeia posição, tamanho, auto-hide e magnificação; extras desligados", () => {
+  it("mapeia tamanho, auto-hide e magnificação; sempre embaixo; extras desligados", () => {
     const mapped = lib.muelleConfigFromDock({
       enabled: true,
       iconSize: 56,
@@ -58,7 +61,8 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.magnifiedSize, 90);
     assert.equal(mapped.autoHide, true);
     assert.equal(mapped.smartHide, false);
-    assert.equal(mapped.dockPosition, "left");
+    assert.equal(mapped.dockPosition, "bottom");
+    assert.equal(mapped.dockDensity, "compact");
     assert.equal(mapped.dockAutoHideSpeed, "normal");
     assert.equal(mapped.menuBar, false);
     assert.equal(mapped.mascot, false);
@@ -109,7 +113,8 @@ describe("muelle config mapping", () => {
     const json = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.equal(json.iconSize, 48);
     assert.equal(json.autoHide, false);
-    assert.equal(json.dockPosition, "right");
+    assert.equal(json.dockPosition, "bottom");
+    assert.equal(json.dockDensity, "compact");
     assert.equal(json.menuBar, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
@@ -182,6 +187,7 @@ describe("muelle vendorizado", () => {
   const buildScript = fs.readFileSync(path.join(root, "scripts", "build-muelle.cjs"), "utf8");
   const pkg = fs.readFileSync(path.join(root, "package.json"), "utf8");
   const yml = fs.readFileSync(path.join(root, ".github", "workflows", "build-windows.yml"), "utf8");
+  const installer = fs.readFileSync(path.join(root, "nsis", "installer.nsh"), "utf8");
 
   it("traz LICENSE MIT e créditos", () => {
     assert.match(license, /MIT License/);
@@ -219,7 +225,8 @@ describe("muelle vendorizado", () => {
     assert.match(dockMain, /helperCrashed/);
     assert.match(dockMain, /timeout-visible/);
     assert.match(dockMain, /MUELLE_CONFIG_DIR|muelleEnv/);
-    assert.match(dockMain, /não encolhe o workArea|Sem janela Electron|sem AppBar/);
+    assert.match(dockMain, /Sem janela Electron/);
+    assert.match(installer, /muelle\.exe/);
     assert.doesNotMatch(dockMain, /vor-dock/);
     assert.doesNotMatch(dockMain, /BrowserWindow/);
     assert.doesNotMatch(dockMain, /helperRestarts/);
@@ -228,6 +235,7 @@ describe("muelle vendorizado", () => {
     assert.equal(fs.existsSync(path.join(root, "scripts", "build-dock-helper.cjs")), false);
     assert.equal(fs.existsSync(path.join(root, "dock.html")), false);
     assert.equal(fs.existsSync(path.join(root, "src", "dock", "DockApp.tsx")), false);
+    assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs")), true);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
@@ -236,7 +244,7 @@ describe("muelle vendorizado", () => {
     assert.match(settings, /dock-icon/);
     assert.match(settings, /dock-mag/);
     assert.match(settings, /dock-autohide/);
-    assert.match(settings, /dock-position/);
+    assert.doesNotMatch(settings, /dock-position/);
     assert.doesNotMatch(settings, /dock-lift/);
     assert.doesNotMatch(settings, /dock-monitor/);
     assert.match(settings, /Muelle/);
