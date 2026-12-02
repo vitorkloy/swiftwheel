@@ -301,15 +301,14 @@ pub fn run() -> Result<()> {
         ));
         MAIN_WINDOW.store(visual.0 as isize, Ordering::Relaxed);
         app.status.watch(visual.0 as isize, super::STATUS_CHANGED);
-        // SAFETY: Clock timer on our own input window; first fire at the next minute.
-        unsafe {
-            SetTimer(
-                Some(input),
-                super::CLOCK_TIMER,
-                crate::status_cluster::millis_until_next_minute(),
-                None,
-            );
-        }
+        // Clock timer on our own input window; first fire at the next minute.
+        // Already inside the enclosing `unsafe` of `run`.
+        SetTimer(
+            Some(input),
+            super::CLOCK_TIMER,
+            crate::status_cluster::millis_until_next_minute(),
+            None,
+        );
         // The dock inherits the "ignore Ctrl+C" attribute from its parent
         // (some tools enable it), so clear it to ensure Ctrl+C is handled.
         let _ = SetConsoleCtrlHandler(None, false);

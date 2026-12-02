@@ -266,9 +266,7 @@ impl Cluster {
             }
         };
         let layers = root.Children()?;
-        while layers.Count()? > 0 {
-            layers.RemoveAtTop()?;
-        }
+        layers.RemoveAll()?;
         let ink = if snapshot.light { Ink::Dark } else { Ink::Light };
         let scale = snapshot.scale;
         let px = |logical: f32| (logical * scale).round();
@@ -444,8 +442,8 @@ fn clock_date() -> String {
 #[must_use]
 pub fn millis_until_next_minute() -> u32 {
     use windows::Win32::System::SystemInformation::GetLocalTime;
-    let mut now = windows::Win32::System::SystemInformation::SYSTEMTIME::default();
-    unsafe { GetLocalTime(&mut now) };
+    // SAFETY: no arguments; returns the local SYSTEMTIME (windows 0.62).
+    let now = unsafe { GetLocalTime() };
     let elapsed = u32::from(now.wSecond) * 1000 + u32::from(now.wMilliseconds);
     (60_000 - elapsed).max(1)
 }
