@@ -114,12 +114,49 @@ export interface PreviewSettings {
   shortcut: string;
 }
 
-/** Ligar/desligar cada módulo sem o Dock (issue à parte). */
+export interface DockPin {
+  id: string;
+  label: string;
+  command: string;
+  commandType?: "app" | "url" | "folder";
+  iconPath?: string;
+}
+
+export interface DockSettings {
+  enabled: boolean;
+  iconSize: number;
+  /** Guardado por compatibilidade; o Muelle não tem lift em px. */
+  liftPx: number;
+  /** Magnificação dos vizinhos no hover. Desligada por padrão. */
+  magnification: boolean;
+  autoHide: boolean;
+  /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. */
+  autoHideDelayMs: number;
+  /** Sempre embaixo. Valores antigos left/right são migrados. */
+  position: "bottom";
+  /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
+  monitor: "follow-mouse" | "primary";
+  /** Ilha / barra superior. Opt-in; desligada em configs já gravadas. */
+  menuBar: boolean;
+  /** Segue a ilha: música no Windows, sem credenciais. */
+  menuBarMusic: boolean;
+  menuBarIslandStyle: "notch" | "bubble";
+  menuBarAutoHide: boolean;
+  /** Só no monitor principal por padrão (o Vitor usa um). */
+  menuBarAllDisplays: boolean;
+  menuBarNotifications: boolean;
+  pins: DockPin[];
+  /** True depois da primeira semente; pins vazio passa a ser intencional. */
+  pinsSeeded?: boolean;
+}
+
+/** Ligar/desligar cada módulo. Desligado: sem hooks, listeners ou processos. */
 export interface ModulePrefs {
   radial: boolean;
   shiftdrop: boolean;
   capture: boolean;
   preview: boolean;
+  dock: boolean;
 }
 
 export interface NotificationPrefs {
@@ -221,6 +258,7 @@ export interface UIConfig {
   };
   screenshot?: ScreenshotSettings;
   preview?: PreviewSettings;
+  dock?: DockSettings;
   modules?: ModulePrefs;
   notifications?: NotificationPrefs;
   sounds?: SoundPrefs;
@@ -495,6 +533,9 @@ export interface ElectronAPI {
     callback: (mode: "region" | "window" | "full") => void,
   ) => () => void;
   startPreview?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Pins da Dock gravados no processo principal (fixar/desafixar no próprio Dock). */
+  onDockPins?: (callback: (payload: { pins: DockPin[]; pinsSeeded?: boolean }) => void) => () => void;
+  onDockFailed?: (callback: (payload: { reason?: string }) => void) => () => void;
 }
 
 declare global {

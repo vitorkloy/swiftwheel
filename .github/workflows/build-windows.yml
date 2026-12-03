@@ -62,8 +62,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libx11-dev libxtst-dev libxt-dev libxinerama-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxkbfile-dev
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'Windows'
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'Windows'
+        with:
+          workspaces: native/muelle
+          prefix-key: muelle-win-x64
       - run: npm ci
       - name: Unit tests
+        shell: bash
         run: |
           npm run test:user-data-migrate
           npm run test:persistence-shape
@@ -72,6 +82,8 @@ jobs:
           npm run test:file-wheel
           npm run test:capture
           npm run test:update-check
+          npm run test:prefs
+          npm run test:dock
       - name: Unix platform tests
         if: runner.os != 'Windows'
         run: npm run test:platform-unix

@@ -30,8 +30,13 @@ Cada um liga e desliga nas Definições → Geral → Módulos. Desligado, some 
 | **Roda de arquivos (ShiftDrop)** | Arraste um arquivo no Explorer e segure Shift (converter), Ctrl (ferramentas) ou Alt (ações). |
 | **Captura** | Print Screen no estilo Lightshot: congela a tela, recorta, anota, copia/salva, OCR. |
 | **Pré-visualização** | Espaço no Explorer ou na área de trabalho abre uma prévia (estilo QuickLook, sem copiar código GPL). |
+| **Dock** | [Muelle](https://github.com/crafter-station/Muelle) (Rust, MIT) embutido: dock estilo macOS no lugar da barra do Windows. **Desligada por padrão.** |
 
-O módulo Dock **não** faz parte deste repositório.
+## Dock
+
+Definições → **Dock**. Ligada, o SwiftWheel inicia o `muelle.exe` vendorizado (não precisa instalar nada à parte). O Muelle esconde a barra de tarefas e desenha a dock **sempre embaixo**. Tamanho dos ícones (padrão 40 px), auto-hide e magnificação vêm das Definições; relógio, rede, volume, bateria e o `^` da bandeja (ícones ocultos) ficam à direita e abrem os painéis nativos do Windows. A **barra de menu nativa** do Muelle (largura cheia: o que está a tocar + relógio/rede/volume/bateria) liga junto com a dock. Mascote, tempo e uso de IA do Muelle ficam desligados — não lê tokens de outros apps.
+
+A barra do Windows volta ao desligar o módulo, ao sair do app e se o processo morrer (o próprio Muelle traz um guardião; o SwiftWheel ainda chama `--restore` e desliga o módulo com aviso). Sem Windhawk e sem injeção no `explorer.exe`. Créditos e licença MIT: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Captura de tela
 
@@ -102,6 +107,7 @@ Login Google (opcional) usa credenciais **suas**: copie `.env.example` para `.en
 | `npm run test:capture` | Modos de captura e OCR |
 | `npm run test:file-wheel` | Geometria da roda de arquivos |
 | `npm run test:preview` | Prévia e Office |
+| `npm run test:dock` | Dock: defaults, mapeamento Muelle, restore |
 | `npm run test:win32-launch` | Parsing/quoting de comandos |
 | `npm run test:user-data-migrate` | Migração VOR → SwiftWheel |
 | `npm run test:persistence-shape` | Normalização do blob persistido |
@@ -137,3 +143,5 @@ O titular dos direitos não está preso a essa licença de saída, então o buil
 Este repositório é um fork de [HenryCauan/rovyl](https://github.com/HenryCauan/rovyl), criado e mantido por **HenryCauan** (HenryCa). Todo o crédito pelo projeto original é do autor. O código continua sob **GNU GPL-3.0**; as alterações deste fork seguem a mesma licença.
 
 O produto chama-se **SwiftWheel** (antes VOR). O GitHub redireciona `vitorkloy/vor` para `vitorkloy/swiftwheel`.
+
+A dock Windows embute o [Muelle](https://github.com/crafter-station/Muelle), © Muelle contributors, licença MIT. Ver [THIRD_PARTY.md](THIRD_PARTY.md).
