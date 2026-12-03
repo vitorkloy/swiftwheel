@@ -31,8 +31,12 @@ e `autoUpdate: false`, por isso o actualizador não corre.
    aparecer por cima da janela, sem reservar AppBar (não redimensiona o
    app maximizado). Graça de 450 ms. Enquanto o Iniciar está aberto, o
    fantasma da barra do Windows (`WS_EX_LAYERED`, alpha 0) é reaplicado.
-7. `menuBar` e `menuBarAllDisplays` seguem o config-v2. `false` não é
-   reposto ao gravar ou ao reiniciar.
+7. `menuBar`, `menuBarAllDisplays`, `mascot`, `mascotAlwaysVisible`,
+   `weather`, `iconSize`, `magnifiedSize` e `dockDensity` seguem o
+   config-v2. O padrão, quando a chave falta, é dock compacta (ícone 28),
+   sem barra, sem mascote e sem clima. Um valor já gravado não é reposto
+   ao reiniciar. `aiUsage`, `checkUpdates` e `autoUpdate` continuam `false`
+   e a dock continua embaixo.
 8. A janela do mascote (`MuelleMascot`) não usa `WS_EX_LAYERED` (com essa
    flag o compositor deixava a janela topmost vazia) nem um `WS_EX_TOPMOST`
    próprio quando tem dono. O companheiro fica acima da janela da dock.

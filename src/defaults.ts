@@ -34,19 +34,23 @@ export const DEFAULT_PREVIEW: PreviewSettings = {
 
 export const DEFAULT_DOCK: DockSettings = {
   enabled: false,
-  iconSize: 48,
+  iconSize: 28,
   liftPx: 6,
   magnification: true,
   autoHide: false,
   autoHideDelayMs: 80,
   position: "bottom",
   monitor: "follow-mouse",
-  menuBar: true,
+  menuBar: false,
   menuBarMusic: true,
   menuBarIslandStyle: "notch",
   menuBarAutoHide: false,
   menuBarAllDisplays: true,
   menuBarNotifications: false,
+  dockDensity: "compact",
+  mascot: false,
+  mascotAlwaysVisible: false,
+  weather: false,
   weatherCity: "",
   pins: [],
   pinsSeeded: false,
@@ -381,7 +385,7 @@ function repairScreenshotShortcuts(screenshot: ScreenshotSettings): ScreenshotSe
 
 /**
  * O preset antigo da dock (40 px, sem magnificação, auto-hide clássico a 150 ms)
- * era uma divergência nossa. Volta ao default do Muelle: 48 px, magnificação e
+ * era uma divergência nossa. Volta ao default atual: ícone 28, magnificação e
  * ocultação inteligente.
  */
 function upgradeLegacyDock(dock: DockSettings): DockSettings {
@@ -421,7 +425,6 @@ export function withModulePrefs(config: UIConfig): UIConfig {
       ...DEFAULT_DOCK,
       ...(config.dock ?? {}),
       enabled: modules.dock,
-      menuBarMusic: true,
     }),
   };
 }
