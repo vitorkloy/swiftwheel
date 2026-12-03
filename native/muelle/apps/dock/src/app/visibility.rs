@@ -213,6 +213,9 @@ impl App {
     pub(super) fn edge_changed(&mut self) -> Result<()> {
         // Explorer can recreate a secondary taskbar while the dock is running.
         // Check on monitor entry so it is transparent before the edge dwell.
+        // Immediate: the worker below can take a moment, and Start has
+        // already painted the native clock by then.
+        taskbar::maintain_ghost();
         if self.config.hides_automatically()
             && self.taskbar_worker.is_none()
             && taskbar::needs_visibility_repair()

@@ -421,9 +421,7 @@ export function withModulePrefs(config: UIConfig): UIConfig {
       ...DEFAULT_DOCK,
       ...(config.dock ?? {}),
       enabled: modules.dock,
-      menuBar: true,
       menuBarMusic: true,
-      menuBarAllDisplays: true,
     }),
   };
 }

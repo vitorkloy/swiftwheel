@@ -24,8 +24,9 @@ use windows::{
             WindowsAndMessaging::{
                 FindWindowExW, FindWindowW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor,
                 GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-                IsWindow, LWA_ALPHA, PostMessageW, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                IsWindow, LWA_ALPHA, PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -53,6 +54,28 @@ pub fn take_over() -> bool {
 /// Whether Explorer has restored the visibility of a taskbar window.
 pub fn needs_visibility_repair() -> bool {
     taskbars().into_iter().any(|hwnd| !is_ghosted(hwnd))
+}
+
+/// Put the layered ghost back on a taskbar Explorer has shown again.
+///
+/// Start, Search and an auto-hidden shell drop `WS_EX_LAYERED` when they
+/// unhide `Shell_TrayWnd`, which brings the native clock back next to the
+/// dock's. Cheap while every bar is already ghosted: no file IO and no
+/// `SHAppBarMessage`. Does nothing until `take_over` has saved the user's
+/// original state, so a dock that has not hidden the shell yet cannot.
+pub fn maintain_ghost() {
+    let bars = taskbars();
+    if bars.is_empty() || bars.iter().all(|hwnd| is_ghosted(*hwnd)) {
+        return;
+    }
+    if read_original(&state_file()).ok().flatten().is_none() {
+        return;
+    }
+    for hwnd in bars {
+        if !is_ghosted(hwnd) {
+            let _ = set_ghost(hwnd, true);
+        }
+    }
 }
 
 fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
@@ -293,6 +316,20 @@ fn set_ghost(hwnd: HWND, ghost: bool) -> bool {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if ghost {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | GHOST_STYLES);
+            // Alpha before the frame refresh, then again after: GWL_EXSTYLE
+            // does not stick until SWP_FRAMECHANGED, and that refresh can
+            // clear the alpha. Without it, Start shows an auto-hidden
+            // Shell_TrayWnd and the native clock comes back.
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             if SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).is_err() {
                 return false;
             }

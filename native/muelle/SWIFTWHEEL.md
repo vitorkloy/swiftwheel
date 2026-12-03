@@ -28,12 +28,15 @@ e `autoUpdate: false`, por isso o actualizador não corre.
    responde com erro e não chama `usage::worker_main`.
 5. `checkUpdates` e `autoUpdate` ficam `false` no JSON que o SwiftWheel grava.
 6. Tecla Win / Start (`HSHELL_TASKMAN`): com auto-ocultar, a dock volta a
-   aparecer e reserva a faixa enquanto o menu ou a pesquisa estão abertos
-   (graça de 450 ms).
-7. A janela do mascote (`MuelleMascot`) não usa `WS_EX_LAYERED` (com essa
+   aparecer por cima da janela, sem reservar AppBar (não redimensiona o
+   app maximizado). Graça de 450 ms. Enquanto o Iniciar está aberto, o
+   fantasma da barra do Windows (`WS_EX_LAYERED`, alpha 0) é reaplicado.
+7. `menuBar` e `menuBarAllDisplays` seguem o config-v2. `false` não é
+   reposto ao gravar ou ao reiniciar.
+8. A janela do mascote (`MuelleMascot`) não usa `WS_EX_LAYERED` (com essa
    flag o compositor deixava a janela topmost vazia) nem um `WS_EX_TOPMOST`
    próprio quando tem dono. O companheiro fica acima da janela da dock.
-8. O cartão de clima, quando a menuBar está visível, fica na barra à
+9. O cartão de clima, quando a menuBar está visível, fica na barra à
    esquerda do relógio. A cidade vem de Definições (`weatherCity`), geocodificada
    pelo SwiftWheel para `weatherLocationMode: city`.
 

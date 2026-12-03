@@ -156,7 +156,8 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
   `MUELLE_CONFIG_DIR`, sem partilhar `%APPDATA%\Muelle`) e arranca `muelle.exe`.
   O JSON segue `Config::default()` do upstream (ícone 48, magnificação,
   `smartHide`, densidade normal, `dockEdgeGap` 8, menuBar nativa em todos os
-  monitores, mascote Santa sempre visível). O clima fica na menuBar; a
+  monitores, mascote Santa sempre visível). `menuBar` e
+  `menuBarAllDisplays` seguem o config-v2: false fica false. O clima fica na menuBar quando ela está ligada; a
   cidade (`weatherCity`) é geocodificada no processo Electron e gravada como
   `weatherLocationMode: city`. `checkUpdates` e `autoUpdate` ficam `false`.
   `aiUsage` fica `false`: o monitor de uso não é criado e `usage/auth.rs` não

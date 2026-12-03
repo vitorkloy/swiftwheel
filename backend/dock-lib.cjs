@@ -112,11 +112,11 @@ function normalizeDockSettings(raw) {
     autoHideDelayMs: clamp(src.autoHideDelayMs, 0, 2000, DEFAULT_DOCK.autoHideDelayMs),
     position: "bottom",
     monitor: src.monitor === "primary" ? "primary" : "follow-mouse",
-    menuBar: true,
+    menuBar: src.menuBar !== false,
     menuBarMusic: true,
     menuBarIslandStyle: src.menuBarIslandStyle === "bubble" ? "bubble" : "notch",
     menuBarAutoHide: src.menuBarAutoHide === true,
-    menuBarAllDisplays: true,
+    menuBarAllDisplays: src.menuBarAllDisplays !== false,
     menuBarNotifications: src.menuBarNotifications === true,
     weatherCity: cleanCity(src.weatherCity),
     pins,
@@ -168,7 +168,9 @@ function muelleLanguage(language) {
  * - aiUsage fica sempre false: o painel de uso de IA não arranca e
  *   usage/auth.rs não lê sessões de outros apps.
  * - checkUpdates e autoUpdate ficam false: sem actualizador em segundo plano.
- * A menuBar é a nativa (notch, largura cheia).
+ * - menuBar e menuBarAllDisplays seguem o config-v2. Faltando a chave, ficam
+ *   ligados; false explícito não é reposto.
+ * A menuBar é a nativa (notch, largura cheia) quando está ligada.
  */
 function muelleConfigFromDock(settings, extras) {
   const cfg = normalizeDockSettings(settings);
@@ -187,14 +189,14 @@ function muelleConfigFromDock(settings, extras) {
     dockAutoHideSpeed: cfg.autoHide === true
       ? muelleAutoHideSpeed(cfg.autoHideDelayMs)
       : "fast",
-    menuBar: true,
+    menuBar: cfg.menuBar === true,
     menuBarAutoHide: false,
     menuBarSmartHide: false,
     menuBarMusic: true,
     menuBarIslandStyle: "notch",
     menuBarSystemMonitor: false,
     menuBarNotifications: false,
-    menuBarAllDisplays: true,
+    menuBarAllDisplays: cfg.menuBarAllDisplays === true,
     aiUsage: false,
     accessoryBattery: false,
     weather: true,
@@ -228,14 +230,14 @@ function mergeMuelleConfig(existing, mapped) {
   next.dockPosition = "bottom";
   next.dockDensity = "normal";
   next.dockEdgeGap = 8;
-  next.menuBar = true;
+  next.menuBar = mapped.menuBar === true;
   next.menuBarMusic = true;
   next.menuBarIslandStyle = "notch";
   next.menuBarAutoHide = false;
   next.menuBarSmartHide = false;
   next.menuBarSystemMonitor = false;
   next.menuBarNotifications = false;
-  next.menuBarAllDisplays = true;
+  next.menuBarAllDisplays = mapped.menuBarAllDisplays === true;
   next.mascot = true;
   next.mascotCharacter = "santa";
   next.mascotAlwaysVisible = true;

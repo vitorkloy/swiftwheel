@@ -7,7 +7,7 @@ use muelle_core::bounce;
 use muelle_shell::{
     launcher, status,
     system::{animations_enabled, set_window_transitions},
-    tracker,
+    taskbar, tracker,
 };
 use windows::Win32::{
     Foundation::{HWND, RECT},
@@ -311,14 +311,17 @@ impl App {
     }
 
     /// Start or Search came to the front, or the user pressed Win
-    /// (`HSHELL_TASKMAN`): keep an auto-hidden dock visible and reserve its
-    /// strip so the flyout sits above it.
+    /// (`HSHELL_TASKMAN`): keep an auto-hidden dock visible as an overlay.
     ///
+    /// Do not reserve an AppBar strip. That call (`SHAppBarMessage`) shrinks
+    /// the work area and Windows then resizes maximized windows upward.
     /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
     /// uncloaks the host first. `check_start_menu` waits `START_GRACE` so a
     /// false-negative detector does not hide the dock the same frame.
     pub(super) fn start_menu_opened(&mut self) -> Result<()> {
         self.start_opened_at = Some(Instant::now());
+        // Start unhides an auto-hidden Shell_TrayWnd and drops its ghost.
+        taskbar::maintain_ghost();
         if self.start_open {
             return self.raise_over_shell();
         }
@@ -334,11 +337,13 @@ impl App {
             self.slide.target = 0.0;
             self.last_frame = Instant::now();
         }
-        self.reserve_work_area()?;
+        self.place_windows()?;
         self.render()
     }
 
     pub(super) fn check_start_menu(&mut self) -> Result<()> {
+        // Explorer can restore the native bar a frame after Start opens.
+        taskbar::maintain_ghost();
         if tracker::start_menu_open() || tracker::win_key_down() {
             self.start_opened_at = Some(Instant::now());
             return self.raise_over_shell();
@@ -355,7 +360,6 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.input), START_TIMER);
         }
-        self.reserve_work_area()?;
         self.hide_if_unused()
     }
 

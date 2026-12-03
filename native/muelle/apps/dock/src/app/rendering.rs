@@ -305,8 +305,9 @@ impl App {
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
-        // Start/Search keeps the strip so the flyout sits above the dock.
-        let strip = if self.config.hides_automatically() && !self.start_open {
+        // Win/Start reveals the dock as an overlay and must not reserve a strip:
+        // an AppBar reservation resizes maximized windows.
+        let strip = if self.config.hides_automatically() {
             0
         } else {
             (dock.height + margin + px(FLOAT_MARGIN)) as i32
@@ -511,7 +512,7 @@ impl App {
         self.render()?;
         // Last: reserving space is a synchronous call to Explorer (40-60 ms
         // measured), and the dock is already on screen meanwhile.
-        let automatic = self.config.hides_automatically() && !self.start_open;
+        let automatic = self.config.hides_automatically();
         if let Some(appbar) = &mut self.appbar {
             // Auto-hide reserves zero height. Moving the dock must never
             // change the destination monitor's work area.
@@ -549,38 +550,9 @@ impl App {
         if let Some(card) = &self.weather.card {
             card.raise();
         }
+        // Start and an auto-hidden shell drop the taskbar ghost between frames.
+        muelle_shell::taskbar::maintain_ghost();
         Ok(())
-    }
-
-    /// Re-apply the AppBar strip without rebuilding the scene. Start needs
-    /// the reservation as soon as it opens; auto-hide drops it again after.
-    pub(super) fn reserve_work_area(&mut self) -> Result<()> {
-        let hide = self.config.hides_automatically() && !self.start_open;
-        let Some((screen, edge, strip)) = self.stage.as_ref().map(|stage| {
-            let margin = (FLOAT_MARGIN * stage.scale).round();
-            let strip = if hide {
-                0
-            } else {
-                (stage.layout.height + 2.0 * margin) as i32
-            };
-            (stage.key.screen, stage.key.edge, strip)
-        }) else {
-            return Ok(());
-        };
-        if let Some(appbar) = &mut self.appbar {
-            let reservation = if hide {
-                primary_monitor().map_or(screen, |primary| primary.screen)
-            } else {
-                screen
-            };
-            let side = match edge {
-                DockEdge::Bottom => Edge::Bottom,
-                DockEdge::Left => Edge::Left,
-                DockEdge::Right => Edge::Right,
-            };
-            appbar.reserve(side, reservation, strip);
-        }
-        self.place_windows()
     }
 
     pub(super) fn schedule_trim(&self) {
