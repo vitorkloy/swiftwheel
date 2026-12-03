@@ -58,5 +58,3 @@ scripts/ui-harness/wheel.js
 scripts/ui-harness/app.js
 scripts/ui-harness/app.css
 backend/bin/
-native/muelle/target/
-native/muelle/.cargo/

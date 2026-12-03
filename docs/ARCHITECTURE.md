@@ -16,8 +16,7 @@ o ShiftDrop, a captura e a prévia ligam, e se um toast ou som dispara. Sons
 são WAV curtos em `public/sounds/` (renderer) e, no processo principal, o mesmo
 arquivo via `file://`. Sem dependência extra e sem processo ocioso extra: o
 listener de arquivo só existe com o módulo ShiftDrop ligado; a captura só
-instala o overlay quando o módulo está ativo; a Dock só arranca o processo
-do Muelle com o módulo ligado.
+instala o overlay quando o módulo está ativo.
 
 ## Layout
 
@@ -31,7 +30,6 @@ backend/          Electron main, preload, and the PowerShell helpers
   game-detection.cjs    fullscreen/game detection for focus protection
   win32-launch.js       command parsing and quoting for launching targets
   persistence-normalize.cjs   disk-blob → renderer shape
-  dock.cjs              Muelle process (spawn/quit/restore) and crash disable
 src/              Renderer
   App.tsx               orchestration: state, persistence, IPC wiring, window modes
   components/
@@ -143,34 +141,6 @@ Two rules learned the hard way: never gate a *write* on `cancelled` — cancella
 to stop work in flight, not to discard results already obtained — and merge asynchronous
 results **by id**, never by array identity, because the config legitimately changes while
 slow work is running.
-
-## Dock
-
-Substitui o Windhawk (`taskbar-styler` DockLike) sem injetar no `explorer.exe`.
-O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-station/Muelle)
-(Rust, MIT), vendorizado em `native/muelle` e compilado no CI Windows
-(`cargo build --release --target x86_64-pc-windows-msvc`). O `.exe` vai em
-`backend/bin/muelle.exe` (asarUnpack, como os helpers C#).
-
-- Ligar o módulo: grava `%APPDATA%\SwiftWheel\muelle\config.json` (via
-  `MUELLE_CONFIG_DIR`) e arranca `muelle.exe`. A **menuBar nativa** do
-  Muelle (largura cheia: música + relógio/rede/volume/bateria) liga com
-  a dock. Mascote, updates e uso de IA ficam desligados: o Muelle não
-  lê tokens/sessões de outros apps.
-- Desligar / sair: `muelle --quit` e `muelle --restore`.
-- Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).
-- A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize` (padrão 40),
-  auto-hide e magnificação mapeiam para o JSON camelCase do Muelle. O delay em
-  ms vira `dockAutoHideSpeed` (fast / normal / smooth); a densidade é compacta.
-- Relógio, rede, volume, bateria e overflow da bandeja ficam à direita da dock
-  e abrem Win+N / Win+A / a bandeja de ícones ocultos (não Win+A no `^`).
-  O Muelle reserva AppBar enquanto a dock está visível (e quando o Iniciar
-  está aberto) para o menu não a cobrir.
-- Lift em px e “monitor follow-mouse” não existem no Muelle — saíram das
-  Definições. Posição esquerda/direita também.
-
-O módulo nasce **desligado**: esconder a barra do Windows é opt-in, para um
-update não tirar a taskbar de quem já usa o SwiftWheel.
 
 ## Distribution channels
 

@@ -8,12 +8,14 @@
 
 !macro customInit
   ; /T kills the process tree (important for spawned helpers).
+  ; muelle.exe: processo da dock removida. Sem isto, um upgrade deixa a barra do Windows escondida.
   ExecWait 'cmd.exe /c taskkill /F /T /IM "VOR.exe" /IM "SwiftWheel.exe" /IM "vor-capture.exe" /IM "vor-preview.exe" /IM "muelle.exe"' $0
   Sleep 1000
 !macroend
 
 !macro customUnInit
   ; /T kills the process tree (important for spawned helpers).
+  ; muelle.exe: encerra a dock de uma instalação anterior para a barra do Windows voltar.
   ExecWait 'cmd.exe /c taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}" /IM "VOR.exe" /IM "vor-capture.exe" /IM "vor-preview.exe" /IM "muelle.exe"' $0
   Sleep 2000
 !macroend
