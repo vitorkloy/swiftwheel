@@ -5,7 +5,7 @@ use std::time::Instant;
 use anyhow::Result;
 use muelle_shell::{pins::app_exists, taskbar, tracker};
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{HWND, POINT},
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -92,31 +92,27 @@ impl App {
         let (along, across) = stage.to_dock(point);
         // The fixed weather card occupies the same Dock input bounds, but
         // must never start icon magnification when Windows routes a move here.
-        let over_trailing = |bounds: RECT| {
+        let over_weather = stage.weather_place.is_some_and(|p| {
             let start = stage
                 .to_dock(POINT {
-                    x: bounds.left,
-                    y: bounds.top,
+                    x: p.bounds.left,
+                    y: p.bounds.top,
                 })
                 .0;
             let end = stage
                 .to_dock(POINT {
-                    x: bounds.right,
-                    y: bounds.bottom,
+                    x: p.bounds.right,
+                    y: p.bounds.bottom,
                 })
                 .0;
             along >= start.min(end)
-        };
-        let over_weather = stage.weather_place.is_some_and(|p| over_trailing(p.bounds));
-        let over_status = stage
-            .status_place
-            .is_some_and(|p| over_trailing(p.bounds));
+        });
         if self.hovering && across < -rise - LEAVE_HALO * stage.scale {
             return self.on_mouse_leave();
         }
 
         self.cursor = along;
-        let amount = if over_weather || over_status { 0.0 } else { 1.0 };
+        let amount = if over_weather { 0.0 } else { 1.0 };
         if !self.hovering || self.amount.target != amount || self.slide.target != 0.0 {
             // Every part of the reveal strip opens the Dock. The weather tail
             // holds it open without magnifying apps; it is not a pointer exit.
@@ -212,6 +208,7 @@ impl App {
             return Ok(());
         }
         self.hovering = false;
+        self.cancel_preview_dwell();
         if self.preview.is_none() {
             self.close_preview();
         }
@@ -243,15 +240,6 @@ impl App {
         let Some(at) = self.pointer_at_click()? else {
             return Ok(());
         };
-        if let Some(action) = self.status.hit(at) {
-            self.status.note_press();
-            self.status_press = Some(action);
-            unsafe {
-                SetCapture(self.input);
-                SetTimer(Some(self.input), DRAG_TIMER, DRAG_POLL_MS, None);
-            }
-            return Ok(());
-        }
         let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
             return Ok(());
         };

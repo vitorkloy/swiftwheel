@@ -153,21 +153,25 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
 `backend/bin/muelle.exe` (asarUnpack, como os helpers C#).
 
 - Ligar o módulo: grava `%APPDATA%\SwiftWheel\muelle\config.json` (via
-  `MUELLE_CONFIG_DIR`) e arranca `muelle.exe`. A **menuBar nativa** do
-  Muelle (largura cheia: música + relógio/rede/volume/bateria) liga com
-  a dock. Mascote, updates e uso de IA ficam desligados: o Muelle não
-  lê tokens/sessões de outros apps.
+  `MUELLE_CONFIG_DIR`, sem partilhar `%APPDATA%\Muelle`) e arranca `muelle.exe`.
+  O JSON segue `Config::default()` do upstream (ícone 48, magnificação,
+  `smartHide`, densidade normal, `dockEdgeGap` 8, menuBar nativa em todos os
+  monitores, clima, mascote Santa sempre visível). A única funcionalidade
+  forçada em sentido contrário é `aiUsage: false`: o monitor de uso não é
+  criado e `usage/auth.rs` não lê sessões de outros apps. O SwiftWheel também
+  não chama `muelle --usage-worker`.
 - Desligar / sair: `muelle --quit` e `muelle --restore`.
 - Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).
-- A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize` (padrão 40),
-  auto-hide e magnificação mapeiam para o JSON camelCase do Muelle. O delay em
-  ms vira `dockAutoHideSpeed` (fast / normal / smooth); a densidade é compacta.
-- Relógio, rede, volume, bateria e overflow da bandeja ficam à direita da dock
-  e abrem Win+N / Win+A / a bandeja de ícones ocultos (não Win+A no `^`).
-  O Muelle reserva AppBar enquanto a dock está visível (e quando o Iniciar
-  está aberto) para o menu não a cobrir.
+- A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize`, auto-hide
+  clássico e magnificação das Definições mapeiam para o JSON camelCase. Sem
+  auto-hide clássico (o padrão), `smartHide` fica ligado e a velocidade é
+  `fast`. O delay em ms só entra quando o auto-hide clássico está ligado.
+- Relógio, rede, volume e bateria ficam na menuBar nativa, não num cluster
+  à parte na dock. A bateria de acessórios (`accessoryBattery`) permanece
+  desligada: no upstream também é opt-in.
 - Lift em px e “monitor follow-mouse” não existem no Muelle — saíram das
-  Definições. Posição esquerda/direita também.
+  Definições. Posição esquerda/direita também. Um preset já gravado com
+  40 px, sem magnificação e auto-hide a 150 ms volta ao default do Muelle.
 
 O módulo nasce **desligado**: esconder a barra do Windows é opt-in, para um
 update não tirar a taskbar de quem já usa o SwiftWheel.

@@ -17,6 +17,7 @@
 mod activation;
 mod assets;
 mod companion;
+pub(crate) use companion::companion_poke;
 mod drag;
 mod events;
 mod feedback;
@@ -98,9 +99,9 @@ pub use events::{
     menu_bar_finish_hide, menu_bar_media_changed, menu_bar_mirror_event, menu_bar_monitor_tick,
     menu_bar_music_focus_lost, menu_bar_music_key, menu_bar_pointer_moved, menu_bar_progress_tick,
     menu_bar_registry_changed, menu_bar_scrolled, menu_bar_slider_press, menu_bar_slider_release,
-    menu_bar_tick, menu_bar_volume_flush, multi_window_view_dismiss,
-    multi_window_view_middle_click, multi_window_view_press, multi_window_view_release,
-    multi_window_view_scroll, multi_window_view_tick,
+    menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush,
+    multi_window_view_dismiss, multi_window_view_middle_click, multi_window_view_press,
+    multi_window_view_release, multi_window_view_scroll, multi_window_view_tick,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};
@@ -115,11 +116,6 @@ const HSHELL_WINDOWDESTROYED: usize = 2;
 const HSHELL_REDRAW: usize = 6;
 /// The keyboard language changed.
 const HSHELL_LANGUAGE: usize = 8;
-/// The user opened the task list / Start (Win key).
-const HSHELL_TASKMAN: usize = 7;
-/// Keep the dock up this long after Win/Start even if the host is not
-/// visible yet: Win11 uncloaks Start a few frames later.
-const START_GRACE: std::time::Duration = std::time::Duration::from_millis(450);
 /// `wParam` of WM_SETTINGCHANGE when the work area changes. The dock's own
 /// reservation causes this, so handling it would create a loop.
 const SPI_SETWORKAREA: usize = 0x002F;
@@ -153,8 +149,9 @@ const DOCK_MOVED: u32 = WM_APP + 13;
 /// The badges apps keep in Windows' notification platform changed (see
 /// `muelle_shell::app_badges`).
 const APP_BADGES_CHANGED: u32 = WM_APP + 14;
-/// Network/volume callbacks for the dock status cluster.
-const STATUS_CHANGED: u32 = WM_APP + 16;
+/// The dock's first frame is on screen: the menu bar can start (see
+/// `App::start_menu_bar`).
+const MENU_BAR_START: u32 = WM_APP + 15;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
@@ -199,6 +196,9 @@ const MAX_SNAPSHOTS: usize = 4;
 const TASKBAR_TIMER: usize = 3;
 const TASKBAR_DELAY_MS: u32 = 600;
 const TASKBAR_MAX_ATTEMPTS: u8 = 50;
+/// How long one attempt to hide the taskbar waits for the guard to start.
+/// Just after sign-in, antivirus can hold its launch for several seconds.
+const GUARD_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 const TRIM_TIMER: usize = 4;
 const TRIM_DELAY_MS: u32 = 3000;
 const BIN_TIMER: usize = 5;
@@ -242,8 +242,6 @@ const UPDATE_AFTER_START: std::time::Duration = std::time::Duration::from_secs(2
 /// While a full-screen app (a game, a presentation) is in front, try later.
 const UPDATE_RETRY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const SWITCHER_TIMER: usize = 9;
-const START_TIMER: usize = 23;
-const CLOCK_TIMER: usize = 22;
 /// Short enough to see every Tab press (a key stays down 50-100 ms).
 const SWITCHER_POLL_MS: u32 = 16;
 /// How long the switcher may take to show after coming to the front.
@@ -435,6 +433,7 @@ pub(crate) enum Outside {
     },
     QuitDock,
     OpenSettings,
+    OpenWeatherSettings,
     OpenAsAdmin(String),
     /// Unpin from the Windows taskbar too (see `pins::unpin_from_taskbar`).
     UnpinFromTaskbar(String),
@@ -558,6 +557,7 @@ struct Bounce {
 /// State that determines the scene; recomposition is unnecessary if it is unchanged.
 #[derive(PartialEq)]
 struct StageKey {
+    edge_gap: u32,
     screen: RECT,
     /// The screen edge the dock sits on.
     edge: DockEdge,
@@ -595,7 +595,6 @@ struct Stage {
     reorder: Option<ReorderMotion>,
     layout: Layout,
     weather_place: Option<crate::weather::Placement>,
-    status_place: Option<crate::status_cluster::Placement>,
     magnifier: Magnifier,
     icon: f32,
     gap: f32,
@@ -753,11 +752,6 @@ pub(crate) struct App {
     spring_opened_group: bool,
     /// The Alt+Tab switcher is open; an auto-hidden dock shows meanwhile.
     switching: bool,
-    /// Start or Search is in front; the dock stays up and reserves its strip.
-    start_open: bool,
-    /// When Start was last seen (or Win was down). `check_start_menu` waits
-    /// `START_GRACE` after this before hiding, so a late host does not flash.
-    start_opened_at: Option<Instant>,
     switch_started: Instant,
     switch_ended: Option<Instant>,
     /// When the dock started (the update waits a little after it).
@@ -806,9 +800,6 @@ pub(crate) struct App {
     mascot: Option<mascot::Mascot>,
     companion: companion::State,
     weather: weather::State,
-    /// Clock, network, volume, battery and tray overflow on the right.
-    status: crate::status_cluster::Cluster,
-    status_press: Option<crate::status_cluster::Action>,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

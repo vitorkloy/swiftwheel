@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use muelle_core::{
     bounce,
     frame::{DockEdge, Frame as DockFrame},
-    layout::{ItemKind, Metrics, Rect, layout},
+    layout::{ItemKind, Metrics, layout},
     magnify::{Magnifier, magnify},
 };
 use muelle_shell::{
@@ -24,6 +24,27 @@ use super::{
     SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place, window_id,
     window_of,
 };
+
+/// One geometry source for every edge; the gap is already DPI-scaled by the caller.
+fn dock_origin(
+    screen: RECT,
+    edge: DockEdge,
+    top_inset: i32,
+    size: (f32, f32),
+    gap: f32,
+) -> (f32, f32) {
+    let (length, depth) = size;
+    let centred = (screen.top + top_inset) as f32
+        + (((screen.bottom - screen.top - top_inset) as f32 - length) / 2.0).round();
+    match edge {
+        DockEdge::Bottom => (
+            screen.left as f32 + (((screen.right - screen.left) as f32 - length) / 2.0).round(),
+            screen.bottom as f32 - gap - depth,
+        ),
+        DockEdge::Left => (screen.left as f32 + gap, centred),
+        DockEdge::Right => (screen.right as f32 - gap - depth, centred),
+    }
+}
 
 impl App {
     /// List of items: apps, recents, Downloads, and recycle bin, separated into
@@ -160,6 +181,7 @@ impl App {
             .context("no se pudo consultar el monitor del dock")?;
         let edge = self.position();
         let key = StageKey {
+            edge_gap: self.config.dock_edge_gap,
             screen: monitor.screen,
             edge,
             top_inset: self.menu_bar_inset(monitor.screen, edge),
@@ -221,7 +243,6 @@ impl App {
         let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
         let make_layout = |metrics: &Metrics| {
             let mut dock = layout(&kinds, metrics);
-            crate::status_cluster::reserve(&mut dock, metrics, edge);
             if key.weather {
                 crate::weather::reserve(&mut dock, metrics, edge);
             }
@@ -249,10 +270,9 @@ impl App {
             dock = make_layout(&metrics);
         }
         dock.width = dock.width.round();
-        // Magnification stretches the app strip only; status (and weather)
-        // stay a fixed trailing cluster.
-        let apps_width = layout(&kinds, &metrics).width.round();
-        dock.elastic_width = apps_width;
+        if !key.weather {
+            dock.elastic_width = dock.width;
+        }
         dock.height = dock.height.round();
 
         self.entries = key.entries.clone();
@@ -273,23 +293,20 @@ impl App {
 
         // Position relative to the screen, not the work area; the work area
         // already excludes the strip reserved by the dock.
-        let margin = px(FLOAT_MARGIN);
-        let centred = span_start + ((length_room - dock.width) / 2.0).round();
-        let (dock_x, dock_y) = match edge {
-            DockEdge::Bottom => (
-                screen.left as f32 + ((screen_width - dock.width) / 2.0).round(),
-                screen.bottom as f32 - margin - dock.height,
-            ),
-            DockEdge::Left => (screen.left as f32 + margin, centred),
-            DockEdge::Right => (screen.right as f32 - margin - dock.height, centred),
-        };
+        let margin = px(key.edge_gap as f32);
+        let (dock_x, dock_y) = dock_origin(
+            screen,
+            edge,
+            key.top_inset,
+            (dock.width, dock.height),
+            margin,
+        );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
-        // Auto-hide normally leaves the work area alone. Start/Search needs
-        // the strip so the flyout sits above the dock, not over it.
-        let strip = if self.config.hides_automatically() && !self.start_open {
+        // A hidden dock leaves the whole screen to maximized windows.
+        let strip = if self.config.hides_automatically() {
             0
         } else {
-            (dock.height + 2.0 * margin) as i32
+            (dock.height + margin + px(FLOAT_MARGIN)) as i32
         };
         // The resting dock's box on screen: across the edge it is as deep as
         // the layout is tall.
@@ -340,7 +357,7 @@ impl App {
             px(LABEL_ROOM)
         };
         let (room_x, room_top) = (room + side_growth, rise + label_room);
-        let window_zone = zone(room_x, room_top, room_x, room);
+        let window_zone = zone(room_x, room_top, room_x, room.max(margin));
         let window_frame = DockFrame::new(
             edge,
             (
@@ -450,12 +467,12 @@ impl App {
             scale,
             frame,
             window_frame,
-            rest_zone: zone(enter, enter, enter, enter),
+            rest_zone: zone(enter, enter, enter, enter.max(margin)),
             hover_zone: zone(
                 side_growth + leave,
                 rise + leave,
                 side_growth + leave,
-                leave,
+                leave.max(margin),
             ),
             // The thin strip at the screen edge that reveals a hidden dock,
             // as long as the dock (plus how far its icons spread).
@@ -479,17 +496,11 @@ impl App {
                     bottom: (dock_bottom + side_growth) as i32,
                 },
             },
-            slide_distance: dock.height + px(FLOAT_MARGIN) + room,
+            slide_distance: dock.height + margin + room,
             weather_place: None,
-            status_place: None,
             layout: dock,
         };
         self.stage = Some(stage);
-        if let Some(root) = self.stage.as_ref().map(|stage| stage.scene.root.clone())
-            && let Err(error) = self.status.attach(&self.gfx, &root)
-        {
-            self.status.note_error(&error);
-        }
         self.update_smart_hiding()?;
         self.sync_badge_visuals()?;
         self.place_windows()?;
@@ -637,11 +648,6 @@ impl App {
             && stage.reorder.is_none()
             && drag.is_none();
         let slide = self.slide.value * stage.slide_distance;
-        let status_place =
-            crate::status_cluster::place(stage.frame, &stage.layout, stage.icon, state.right, slide);
-        let window_zone = stage.window_zone;
-        let scale = stage.scale;
-        stage.status_place = status_place;
         stage.weather_place = stage
             .key
             .weather
@@ -682,68 +688,38 @@ impl App {
                 self.thumbnails.place(hwnd, slot, corner, opacity);
             }
         }
-        self.status.set_placement(status_place);
-        if let Some(place) = status_place {
-            let rect = Rect {
-                x: (place.bounds.left - window_zone.left) as f32,
-                y: (place.bounds.top - window_zone.top) as f32,
-                width: (place.bounds.right - place.bounds.left) as f32,
-                height: (place.bounds.bottom - place.bounds.top) as f32,
-            };
-            if let Err(error) =
-                self.status
-                    .paint(&self.gfx, crate::appearance::current(), scale, rect)
-            {
-                if crate::status_cluster::composition_closed(&error) {
-                    if let Some(root) = self.stage.as_ref().map(|stage| stage.scene.root.clone()) {
-                        if let Err(attach_error) = self.status.attach(&self.gfx, &root) {
-                            self.status.note_error(&attach_error);
-                        } else if let Err(retry) = self.status.paint(
-                            &self.gfx,
-                            crate::appearance::current(),
-                            scale,
-                            rect,
-                        ) {
-                            self.status.note_error(&retry);
-                        }
-                    }
-                } else {
-                    self.status.note_error(&error);
-                }
-            }
-        }
         self.sync_weather();
         Ok(())
     }
+}
 
-    /// Re-apply the AppBar strip without rebuilding the scene: Start needs
-    /// the reservation as soon as it opens, auto-hide drops it again after.
-    pub(super) fn reserve_work_area(&mut self) -> Result<()> {
-        let hide = self.config.hides_automatically() && !self.start_open;
-        let Some((screen, edge, strip)) = self.stage.as_ref().map(|stage| {
-            let margin = (FLOAT_MARGIN * stage.scale).round();
-            let strip = if hide {
-                0
-            } else {
-                (stage.layout.height + 2.0 * margin) as i32
-            };
-            (stage.key.screen, stage.key.edge, strip)
-        }) else {
-            return Ok(());
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn edge_distance_is_scaled_on_every_edge_and_negative_monitor_coordinates() {
+        let screen = RECT {
+            left: -1920,
+            top: -1200,
+            right: 0,
+            bottom: 0,
         };
-        if let Some(appbar) = &mut self.appbar {
-            let reservation = if hide {
-                primary_monitor().map_or(screen, |primary| primary.screen)
-            } else {
-                screen
-            };
-            let side = match edge {
-                DockEdge::Bottom => Edge::Bottom,
-                DockEdge::Left => Edge::Left,
-                DockEdge::Right => Edge::Right,
-            };
-            appbar.reserve(side, reservation, strip);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for logical_gap in [0.0, 8.0, 32.0] {
+                let gap = logical_gap * scale;
+                let size = (600.0 * scale, 64.0 * scale);
+                for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+                    let (x, y) = dock_origin(screen, edge, (32.0 * scale) as i32, size, gap);
+                    let distance = match edge {
+                        DockEdge::Bottom => screen.bottom as f32 - (y + size.1),
+                        DockEdge::Left => x - screen.left as f32,
+                        DockEdge::Right => screen.right as f32 - (x + size.1),
+                    };
+                    assert_eq!(distance, gap, "{edge:?}, scale={scale}");
+                    assert!(x >= screen.left as f32 && y >= screen.top as f32);
+                }
+            }
         }
-        self.place_windows()
     }
 }

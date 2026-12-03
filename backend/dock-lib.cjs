@@ -14,21 +14,28 @@ const MUELLE_CONFIG_FILE = "config.json";
 
 const DEFAULT_DOCK = {
   enabled: false,
-  iconSize: 40,
+  // Config::default() do Muelle 0.1.29: ícone 48, magnificação, smart hide.
+  iconSize: 48,
   liftPx: 6,
-  magnification: false,
-  autoHide: true,
-  autoHideDelayMs: 150,
+  magnification: true,
+  autoHide: false,
+  autoHideDelayMs: 80,
   position: "bottom",
   monitor: "follow-mouse",
-  menuBar: false,
-  menuBarMusic: false,
+  menuBar: true,
+  menuBarMusic: true,
   menuBarIslandStyle: "notch",
   menuBarAutoHide: false,
-  menuBarAllDisplays: false,
+  menuBarAllDisplays: true,
   menuBarNotifications: false,
   pins: [],
   pinsSeeded: false,
+};
+
+/** Preset que a cópia vendorizada gravava antes de alinhar com o upstream. */
+const LEGACY_DOCK_PRESET = {
+  iconSize: 40,
+  autoHideDelayMs: 150,
 };
 
 function clamp(n, min, max, fallback) {
@@ -51,23 +58,43 @@ function normalizeDockPin(raw, index) {
   };
 }
 
+function isLegacyDockPreset(src) {
+  if (!src || typeof src !== "object") return false;
+  return Number(src.iconSize) === LEGACY_DOCK_PRESET.iconSize
+    && src.magnification !== true
+    && src.autoHide !== false
+    && Number(src.autoHideDelayMs) === LEGACY_DOCK_PRESET.autoHideDelayMs;
+}
+
+/** O preset antigo (40 px, sem magnificação, auto-hide clássico) passa ao default do Muelle. */
+function upgradeLegacyDockPreset(src) {
+  if (!isLegacyDockPreset(src)) return src;
+  return {
+    ...src,
+    iconSize: DEFAULT_DOCK.iconSize,
+    magnification: true,
+    autoHide: false,
+    autoHideDelayMs: DEFAULT_DOCK.autoHideDelayMs,
+  };
+}
+
 function normalizeDockSettings(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
+  const src = upgradeLegacyDockPreset(raw && typeof raw === "object" ? raw : {});
   const pins = Array.isArray(src.pins) ? src.pins.map(normalizeDockPin).filter(Boolean) : [];
   return {
     enabled: src.enabled === true,
-    iconSize: clamp(src.iconSize, 32, 96, DEFAULT_DOCK.iconSize),
+    iconSize: clamp(src.iconSize, 24, 96, DEFAULT_DOCK.iconSize),
     liftPx: clamp(src.liftPx, 0, 24, DEFAULT_DOCK.liftPx),
-    magnification: src.magnification === true,
-    autoHide: src.autoHide !== false,
+    magnification: src.magnification !== false,
+    autoHide: src.autoHide === true,
     autoHideDelayMs: clamp(src.autoHideDelayMs, 0, 2000, DEFAULT_DOCK.autoHideDelayMs),
     position: "bottom",
     monitor: src.monitor === "primary" ? "primary" : "follow-mouse",
-    menuBar: src.menuBar === true,
-    menuBarMusic: src.menuBar === true,
+    menuBar: true,
+    menuBarMusic: true,
     menuBarIslandStyle: src.menuBarIslandStyle === "bubble" ? "bubble" : "notch",
     menuBarAutoHide: src.menuBarAutoHide === true,
-    menuBarAllDisplays: src.menuBarAllDisplays === true,
+    menuBarAllDisplays: true,
     menuBarNotifications: src.menuBarNotifications === true,
     pins,
     pinsSeeded: src.pinsSeeded === true,
@@ -91,12 +118,18 @@ function sameCommand(a, b) {
   return base(left) === base(right);
 }
 
-/** O Muelle anima auto-hide com omega, não com milissegundos. */
+/** O Muelle anima auto-hide com omega, não com milissegundos. O default upstream é fast. */
 function muelleAutoHideSpeed(delayMs) {
   const n = Number(delayMs);
   if (!Number.isFinite(n) || n <= 120) return "fast";
   if (n <= 250) return "normal";
   return "smooth";
+}
+
+/** 77 px no ícone de 48 px, o par do Config::default() upstream. */
+function magnifiedSizeFor(iconSize) {
+  const size = Math.round(Number(iconSize) * 77 / 48);
+  return Math.min(160, Math.max(iconSize, size));
 }
 
 function muelleLanguage(language) {
@@ -108,26 +141,27 @@ function muelleLanguage(language) {
 
 /**
  * Overlay das preferências do SwiftWheel no JSON camelCase do Muelle.
- * Dock + menuBar nativa (largura cheia, música + bandeja). Mascote, extras,
- * updates e uso de IA ficam desligados: o Muelle não deve ler tokens/sessões.
+ * Os valores batem com Config::default() do upstream, excepto aiUsage, que
+ * fica sempre false: o painel de uso de IA não arranca e usage/auth.rs não lê
+ * sessões de outros apps. A menuBar é a nativa (notch, largura cheia).
  */
 function muelleConfigFromDock(settings, extras) {
   const cfg = normalizeDockSettings(settings);
   const iconSize = cfg.iconSize;
   const magnification = cfg.magnification === true;
-  const magnifiedSize = magnification
-    ? Math.min(160, Math.max(iconSize, Math.round(iconSize * 1.6)))
-    : iconSize;
   const mapped = {
     version: 1,
     autoHide: cfg.autoHide === true,
-    smartHide: false,
+    smartHide: cfg.autoHide !== true,
     iconSize,
     magnification,
-    magnifiedSize,
+    magnifiedSize: magnifiedSizeFor(iconSize),
     dockPosition: "bottom",
-    dockDensity: "compact",
-    dockAutoHideSpeed: muelleAutoHideSpeed(cfg.autoHideDelayMs),
+    dockDensity: "normal",
+    dockEdgeGap: 8,
+    dockAutoHideSpeed: cfg.autoHide === true
+      ? muelleAutoHideSpeed(cfg.autoHideDelayMs)
+      : "fast",
     menuBar: true,
     menuBarAutoHide: false,
     menuBarSmartHide: false,
@@ -135,18 +169,17 @@ function muelleConfigFromDock(settings, extras) {
     menuBarIslandStyle: "notch",
     menuBarSystemMonitor: false,
     menuBarNotifications: false,
-    menuBarAllDisplays: false,
+    menuBarAllDisplays: true,
     aiUsage: false,
     accessoryBattery: false,
-    weather: false,
-    weatherLocation: null,
-    weatherAutoCity: null,
-    weatherCity: null,
-    mascot: false,
-    mascotAlwaysVisible: false,
+    weather: true,
+    weatherTemperatureUnit: "celsius",
+    mascot: true,
+    mascotCharacter: "santa",
+    mascotAlwaysVisible: true,
     mascotBreakReminder: false,
-    checkUpdates: false,
-    autoUpdate: false,
+    checkUpdates: true,
+    autoUpdate: true,
     language: muelleLanguage(extras && extras.language),
   };
   if (cfg.pinsSeeded) {
@@ -168,17 +201,8 @@ function mergeMuelleConfig(existing, mapped) {
   }
   Object.assign(next, mapped);
   next.dockPosition = "bottom";
-  next.dockDensity = "compact";
-  next.mascot = false;
-  next.mascotAlwaysVisible = false;
-  next.aiUsage = false;
-  next.checkUpdates = false;
-  next.autoUpdate = false;
-  next.weather = false;
-  next.weatherLocation = null;
-  next.weatherAutoCity = null;
-  next.weatherCity = null;
-  next.accessoryBattery = false;
+  next.dockDensity = "normal";
+  next.dockEdgeGap = 8;
   next.menuBar = true;
   next.menuBarMusic = true;
   next.menuBarIslandStyle = "notch";
@@ -186,7 +210,16 @@ function mergeMuelleConfig(existing, mapped) {
   next.menuBarSmartHide = false;
   next.menuBarSystemMonitor = false;
   next.menuBarNotifications = false;
-  delete next.menuBarClockTarget;
+  next.menuBarAllDisplays = true;
+  next.mascot = true;
+  next.mascotCharacter = "santa";
+  next.mascotAlwaysVisible = true;
+  next.weather = true;
+  next.accessoryBattery = false;
+  next.checkUpdates = true;
+  next.autoUpdate = true;
+  // Única divergência de funcionalidade: não ler credenciais de outros apps.
+  next.aiUsage = false;
   for (const key of Object.keys(next)) {
     if (looksLikeSecretKey(key)) delete next[key];
   }
@@ -280,6 +313,9 @@ module.exports = {
   MUELLE_CONFIG_FILE,
   normalizeDockSettings,
   normalizeDockPin,
+  upgradeLegacyDockPreset,
+  isLegacyDockPreset,
+  magnifiedSizeFor,
   pinsForMerge,
   sameCommand,
   muelleAutoHideSpeed,

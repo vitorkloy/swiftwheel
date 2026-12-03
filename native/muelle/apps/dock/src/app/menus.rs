@@ -38,6 +38,7 @@ pub(super) fn run_outside(outside: Outside) {
     };
     match outside {
         Outside::Open(id) => submit(ShellAction::Open { id }),
+        Outside::OpenWeatherSettings => submit(ShellAction::WeatherSettings),
         Outside::OpenStart => launcher::open_start_menu(),
         Outside::Activate(windows) => launcher::activate(&windows),
         Outside::Minimize(windows) => launcher::minimize(&windows),
@@ -246,10 +247,7 @@ impl App {
         }
         self.close_preview();
         self.close_group_view();
-        let Some(at) = self.pointer_at_click()? else {
-            return Ok(None);
-        };
-        if self.status.contains(at) {
+        if self.pointer_at_click()?.is_none() {
             return Ok(None);
         }
         let Some(stage) = &self.stage else {
