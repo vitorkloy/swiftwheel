@@ -35,6 +35,7 @@ const DEFAULT_SCREENSHOT = {
   format: "png",
   quality: 92,
   copyOnSelect: false,
+  /** Legado. O aviso passou para notifications.captureCopied / captureSaved. */
   showToasts: true,
   rememberRegion: false,
   includeCursor: false,
@@ -197,7 +198,7 @@ function installScreenshot(ctx) {
   const settings = () => ({ ...DEFAULT_SCREENSHOT, ...(ctx.getScreenshotSettings() || {}) });
 
   const toast = (body, kind = "other") => {
-    if (!settings().showToasts || !body) return;
+    if (!body) return;
     if (typeof ctx.allowsNotification === "function" && !ctx.allowsNotification(kind)) return;
     try {
       new Notification({ title: "SwiftWheel", body: String(body) }).show();

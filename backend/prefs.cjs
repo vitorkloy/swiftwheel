@@ -39,9 +39,23 @@ function normalizeModules(raw, screenshot, preview) {
   return {
     radial: asBool(src.radial, true),
     shiftdrop: asBool(src.shiftdrop, true),
+    // O módulo é a fonte. `screenshot.enabled` / `preview.enabled` só entram quando a chave ainda não existe.
     capture: asBool(src.capture, captureFromShot),
     preview: asBool(src.preview, previewFromCfg),
   };
+}
+
+/**
+ * `showToasts` era um segundo interruptor em AND com captureCopied/captureSaved.
+ * Desligado, essas duas chaves passam a desligadas. O flag em si deixa de mandar.
+ */
+function absorbLegacyCaptureToasts(notifications, screenshot) {
+  const n = normalizeNotifications(notifications);
+  if (screenshot && screenshot.showToasts === false) {
+    n.captureCopied = false;
+    n.captureSaved = false;
+  }
+  return n;
 }
 
 function normalizeNotifications(raw) {
@@ -86,6 +100,7 @@ module.exports = {
   DEFAULT_NOTIFICATIONS,
   DEFAULT_SOUNDS,
   normalizeModules,
+  absorbLegacyCaptureToasts,
   normalizeNotifications,
   normalizeSounds,
   moduleOn,

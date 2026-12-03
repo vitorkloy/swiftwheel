@@ -297,8 +297,6 @@ export const DEFAULT_UI_CONFIG: UIConfig = {
   },
   showLabels: true,
   alwaysShowAppLabels: false,
-  showBattery: false,
-  showWeather: false,
   clockPosition: "top-center",
   gameMode: {
     enabled: false,
@@ -356,25 +354,46 @@ function repairScreenshotShortcuts(screenshot: ScreenshotSettings): ScreenshotSe
   };
 }
 
-/** Completa módulos/notificações/sons e alinha captura/prévia com o interruptor do módulo. */
+/** Completa módulos/notificações/sons. O liga/desliga vive em `modules`; enabled da captura/prévia é espelho. */
 export function withModulePrefs(config: UIConfig): UIConfig {
-  const modules = {
+  const rawModules = config.modules;
+  const modules: ModulePrefs = {
     ...DEFAULT_MODULES,
-    ...(config.modules ?? {}),
+    ...(rawModules ?? {}),
   };
   delete (modules as { dock?: boolean }).dock;
-  if (!config.modules) {
+  if (typeof rawModules?.capture !== "boolean") {
     modules.capture = config.screenshot?.enabled !== false;
+  }
+  if (typeof rawModules?.preview !== "boolean") {
     modules.preview = config.preview?.enabled !== false;
   }
-  const withoutDock = { ...config } as UIConfig & { dock?: unknown };
-  delete withoutDock.dock;
+  const notifications = { ...DEFAULT_NOTIFICATIONS, ...(config.notifications ?? {}) };
+  if (config.screenshot?.showToasts === false) {
+    notifications.captureCopied = false;
+    notifications.captureSaved = false;
+  }
+  const cleaned = { ...config } as UIConfig & {
+    dock?: unknown;
+    showBattery?: unknown;
+    showWeather?: unknown;
+    weatherLocation?: unknown;
+  };
+  delete cleaned.dock;
+  delete cleaned.showBattery;
+  delete cleaned.showWeather;
+  delete cleaned.weatherLocation;
   return {
-    ...withoutDock,
+    ...cleaned,
     modules,
-    notifications: { ...DEFAULT_NOTIFICATIONS, ...(config.notifications ?? {}) },
+    notifications,
     sounds: { ...DEFAULT_SOUNDS, ...(config.sounds ?? {}) },
-    screenshot: { ...DEFAULT_SCREENSHOT, ...(config.screenshot ?? {}), enabled: modules.capture },
+    screenshot: {
+      ...DEFAULT_SCREENSHOT,
+      ...(config.screenshot ?? {}),
+      enabled: modules.capture,
+      showToasts: true,
+    },
     preview: { ...DEFAULT_PREVIEW, ...(config.preview ?? {}), enabled: modules.preview },
   };
 }

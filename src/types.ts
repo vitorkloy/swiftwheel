@@ -97,6 +97,7 @@ export interface ScreenshotSettings {
   format: "png" | "jpeg" | "webp";
   quality: number;
   copyOnSelect: boolean;
+  /** Legado. Absorvido por notifications.captureCopied / captureSaved. Sempre true depois da migração. */
   showToasts: boolean;
   rememberRegion: boolean;
   includeCursor: boolean;
@@ -162,9 +163,6 @@ export interface UIConfig {
   showLabels: boolean;
   /** When true, app names stay visible for all items; when false, only the hovered/selected item shows its label. */
   alwaysShowAppLabels: boolean;
-  showBattery: boolean; // New
-  showWeather: boolean; // New
-  weatherLocation?: string; // New: CEP or city name for weather
   clockPosition: ClockHudPosition;
   gameMode: GameModeConfig;
   globalShortcut: string; // New: Global keyboard shortcut (e.g. 'Alt+Space')
