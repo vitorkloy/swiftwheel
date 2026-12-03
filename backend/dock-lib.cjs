@@ -108,8 +108,8 @@ function muelleLanguage(language) {
 
 /**
  * Overlay das preferências do SwiftWheel no JSON camelCase do Muelle.
- * Ilha/barra superior é opt-in (música + bandeja). Mascote, extras, updates
- * e uso de IA ficam desligados: o Muelle não deve ler tokens/sessões.
+ * Dock + menuBar nativa (largura cheia, música + bandeja). Mascote, extras,
+ * updates e uso de IA ficam desligados: o Muelle não deve ler tokens/sessões.
  */
 function muelleConfigFromDock(settings, extras) {
   const cfg = normalizeDockSettings(settings);
@@ -118,7 +118,6 @@ function muelleConfigFromDock(settings, extras) {
   const magnifiedSize = magnification
     ? Math.min(160, Math.max(iconSize, Math.round(iconSize * 1.6)))
     : iconSize;
-  const island = cfg.menuBar === true;
   const mapped = {
     version: 1,
     autoHide: cfg.autoHide === true,
@@ -129,14 +128,14 @@ function muelleConfigFromDock(settings, extras) {
     dockPosition: "bottom",
     dockDensity: "compact",
     dockAutoHideSpeed: muelleAutoHideSpeed(cfg.autoHideDelayMs),
-    menuBar: island,
-    menuBarAutoHide: island && cfg.menuBarAutoHide === true,
+    menuBar: true,
+    menuBarAutoHide: false,
     menuBarSmartHide: false,
-    menuBarMusic: island,
-    menuBarIslandStyle: cfg.menuBarIslandStyle === "bubble" ? "bubble" : "notch",
+    menuBarMusic: true,
+    menuBarIslandStyle: "notch",
     menuBarSystemMonitor: false,
-    menuBarNotifications: island && cfg.menuBarNotifications === true,
-    menuBarAllDisplays: island && cfg.menuBarAllDisplays === true,
+    menuBarNotifications: false,
+    menuBarAllDisplays: false,
     aiUsage: false,
     accessoryBattery: false,
     weather: false,
@@ -180,7 +179,13 @@ function mergeMuelleConfig(existing, mapped) {
   next.weatherAutoCity = null;
   next.weatherCity = null;
   next.accessoryBattery = false;
+  next.menuBar = true;
+  next.menuBarMusic = true;
+  next.menuBarIslandStyle = "notch";
+  next.menuBarAutoHide = false;
+  next.menuBarSmartHide = false;
   next.menuBarSystemMonitor = false;
+  next.menuBarNotifications = false;
   delete next.menuBarClockTarget;
   for (const key of Object.keys(next)) {
     if (looksLikeSecretKey(key)) delete next[key];

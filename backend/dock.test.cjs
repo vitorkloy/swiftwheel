@@ -31,23 +31,13 @@ describe("dock-lib", () => {
     assert.equal(cfg.pinsSeeded, false);
   });
 
-  it("ilha nasce desligada em config antiga e aceita notch/bubble", () => {
-    const legacy = lib.normalizeDockSettings({ enabled: true, iconSize: 32 });
-    assert.equal(legacy.menuBar, false);
-    assert.equal(legacy.menuBarMusic, false);
-    const on = lib.normalizeDockSettings({
-      menuBar: true,
-      menuBarIslandStyle: "bubble",
-      menuBarAutoHide: true,
-      menuBarAllDisplays: true,
-      menuBarNotifications: true,
-    });
-    assert.equal(on.menuBar, true);
-    assert.equal(on.menuBarMusic, true);
-    assert.equal(on.menuBarIslandStyle, "bubble");
-    assert.equal(on.menuBarAutoHide, true);
-    assert.equal(on.menuBarAllDisplays, true);
-    assert.equal(on.menuBarNotifications, true);
+  it("menuBar nativa liga sempre no JSON do Muelle, sem estilo de ilha estreita", () => {
+    const mapped = lib.muelleConfigFromDock({ enabled: true, menuBar: false, menuBarIslandStyle: "bubble" });
+    assert.equal(mapped.menuBar, true);
+    assert.equal(mapped.menuBarMusic, true);
+    assert.equal(mapped.menuBarIslandStyle, "notch");
+    assert.equal(mapped.menuBarAutoHide, false);
+    assert.equal(mapped.aiUsage, false);
     assert.equal(lib.normalizeDockSettings({ menuBarIslandStyle: "weird" }).menuBarIslandStyle, "notch");
   });
 
@@ -90,8 +80,8 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.dockPosition, "bottom");
     assert.equal(mapped.dockDensity, "compact");
     assert.equal(mapped.dockAutoHideSpeed, "normal");
-    assert.equal(mapped.menuBar, false);
-    assert.equal(mapped.menuBarMusic, false);
+    assert.equal(mapped.menuBar, true);
+    assert.equal(mapped.menuBarMusic, true);
     assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.mascot, false);
     assert.equal(mapped.aiUsage, false);
@@ -112,13 +102,13 @@ describe("muelle config mapping", () => {
     const mapped = lib.muelleConfigFromDock({
       pinsSeeded: true,
       pins: [{ command: "C:\\\\Windows\\\\notepad.exe" }],
-      menuBar: true,
+      menuBar: false,
       menuBarIslandStyle: "bubble",
     });
     assert.deepEqual(mapped.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
     assert.equal(mapped.menuBar, true);
     assert.equal(mapped.menuBarMusic, true);
-    assert.equal(mapped.menuBarIslandStyle, "bubble");
+    assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.aiUsage, false);
     const merged = lib.mergeMuelleConfig({
       mascot: true,
@@ -133,7 +123,7 @@ describe("muelle config mapping", () => {
     assert.equal(merged.mascot, false);
     assert.equal(merged.menuBar, true);
     assert.equal(merged.menuBarMusic, true);
-    assert.equal(merged.menuBarIslandStyle, "bubble");
+    assert.equal(merged.menuBarIslandStyle, "notch");
     assert.equal(merged.aiUsage, false);
     assert.equal(merged.menuBarClockTarget, undefined);
     assert.equal(merged.apiToken, undefined);
@@ -154,12 +144,13 @@ describe("muelle config mapping", () => {
     assert.equal(json.autoHide, false);
     assert.equal(json.dockPosition, "bottom");
     assert.equal(json.dockDensity, "compact");
-    assert.equal(json.menuBar, false);
-    assert.equal(json.menuBarMusic, false);
+    assert.equal(json.menuBar, true);
+    assert.equal(json.menuBarMusic, true);
+    assert.equal(json.menuBarIslandStyle, "notch");
     assert.equal(json.aiUsage, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
-    const island = lib.writeMuelleConfig(tmp, { menuBar: true, menuBarIslandStyle: "notch" }, { language: "pt" });
+    const island = lib.writeMuelleConfig(tmp, { menuBar: false, menuBarIslandStyle: "bubble" }, { language: "pt" });
     const islandJson = JSON.parse(fs.readFileSync(island, "utf8"));
     assert.equal(islandJson.menuBar, true);
     assert.equal(islandJson.menuBarMusic, true);
@@ -320,11 +311,9 @@ describe("muelle vendorizado", () => {
     const menubar = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "menubar.rs"), "utf8");
     assert.match(menubar, /Action::HiddenIcons/);
     assert.match(menubar, /toggle_hidden_icons/);
-    assert.match(menubar, /fn compact_island_span/);
-    assert.match(menubar, /ISLAND_REST_FRACTION: f32 = 0\.18/);
-    assert.match(menubar, /look\.light = false/);
-    assert.match(menubar, /fn reserves\(&self\) -> bool \{\s*false/);
-    assert.doesNotMatch(menubar, /Theme::for_bar/);
+    assert.match(menubar, /Theme::for_bar/);
+    assert.doesNotMatch(menubar, /fn compact_island_span/);
+    assert.doesNotMatch(menubar, /ISLAND_REST_FRACTION/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
@@ -333,10 +322,9 @@ describe("muelle vendorizado", () => {
     assert.match(settings, /dock-icon/);
     assert.match(settings, /dock-mag/);
     assert.match(settings, /dock-autohide/);
-    assert.match(settings, /dock-island/);
-    assert.match(settings, /dock-island-style/);
-    assert.match(settings, /Notch/);
-    assert.match(settings, /Bubble/);
+    assert.doesNotMatch(settings, /dock-island/);
+    assert.doesNotMatch(settings, /dock-island-style/);
+    assert.doesNotMatch(settings, /topo-centro/);
     assert.doesNotMatch(settings, /dock-position/);
     assert.doesNotMatch(settings, /dock-lift/);
     assert.doesNotMatch(settings, /dock-monitor/);
@@ -344,8 +332,7 @@ describe("muelle vendorizado", () => {
     assert.match(settings, /Muelle/);
     assert.match(settings, /Ocultar automaticamente/);
     assert.match(settings, /O Iniciar e a Pesquisa/);
-    assert.match(settings, /Ilha \/ barra superior/);
-    assert.match(settings, /topo-centro/);
+    assert.match(settings, /barra de menu nativa/);
     assert.match(settings, /Mascote, tempo e uso de IA/);
   });
 

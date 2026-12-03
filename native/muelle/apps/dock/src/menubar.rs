@@ -1,18 +1,20 @@
-//! Compact island at the top-center of the primary display (Bloom / Dynamic
-//! Island): a narrow frosted notch, not a full-width menu bar.
+//! Minimal macOS-style menu bar across the top of the screen.
 //!
-//! Hiding the Windows taskbar also hides its clock and status area; this
-//! island brings back Now Playing plus a compact tray (clock, network, volume,
-//! battery, hidden-icons `^`). The rest of the top edge stays the desktop:
-//! no AppBar reservation and no full-width fill. Clicks beside the island
-//! pass through.
+//! Hiding the Windows taskbar also hides its clock and status area; this bar
+//! brings them back: the name of the app in front, the battery, a control
+//! center button (opens the Windows quick settings: network, volume,
+//! brightness) and the date and time (opens the notification center).
 //!
 //! Cost while idle: one timer that fires once a minute, on the minute, to
 //! redraw the clock. Everything else is event-driven.
 //!
-//! With auto-hide on, the island stays off screen until the pointer rests
-//! briefly at the top edge. Clicking Now Playing still expands the existing
-//! music panel; there is no extra hover morph.
+//! With auto-hide on, the bar reserves no space and stays off screen. Resting
+//! the pointer briefly at the top edge reveals it.
+//!
+//! Status items, right to left as on a Mac: clock, control center, search,
+//! network, volume, battery, then Task View and Widgets. Search, Task View and
+//! Widgets appear only if the user has them on the Windows taskbar. Network
+//! and volume changes arrive through separate notifications; nothing polls.
 
 use anyhow::Result;
 #[path = "menubar/keyboard.rs"]
@@ -85,14 +87,10 @@ use crate::{
 
 // Logical pixels.
 const HEIGHT: f32 = 28.0;
+const SIDE_MARGIN: f32 = 14.0;
+const ITEM_GAP: f32 = 16.0;
 /// Extra clickable room around an item.
 const HIT_SLOP: f32 = 7.0;
-/// Resting island width as a fraction of the monitor, Bloom-style.
-const ISLAND_REST_FRACTION: f32 = 0.18;
-/// Island may grow with Now Playing, but never becomes a full-width bar.
-const ISLAND_MAX_FRACTION: f32 = 0.42;
-const ISLAND_INNER_PAD: f32 = 12.0;
-const ISLAND_STATUS_GAP: f32 = 8.0;
 
 const MEDIA_CHANGED: u32 = WM_APP + 28;
 const VOLUME_CAPTURE_LOST: u32 = WM_APP + 31;
@@ -107,6 +105,11 @@ const PROGRESS_TIMER: usize = 5;
 const MONITOR_TIMER: usize = 6;
 const MONITOR_EVERY_MS: u32 = 2_000;
 const MONITOR_FIRST_MS: u32 = 500;
+/// Its two lines per column, smaller than the bar's text so both fit.
+const MONITOR_FONT: f32 = 10.0;
+/// How far each line reaches past the middle of the bar, in logical pixels.
+const MONITOR_TUCK: f32 = 1.0;
+const MONITOR_COLUMN_GAP: f32 = 8.0;
 /// The network lost this long is worth a word from the mascot; shorter
 /// drops (Wi-Fi roaming, a router restarting) say nothing.
 const NETWORK_TIMER: usize = 7;
@@ -175,18 +178,10 @@ impl HitZones {
             || (in_panel && within(self.panel))
     }
 
-    /// Whether the window lets the pointer through at `(x, y)`: beside the
-    /// island on the top strip, and anywhere that is not the popup.
+    /// Whether the window lets the pointer through at `(x, y)`: below the
+    /// bar, beside or under its popup.
     fn passes(&self, x: i32, y: i32) -> bool {
-        let within = |(left, right): (i32, i32)| left < right && x >= left && x < right;
-        let in_island = within(self.triggers) || within(self.speaker);
-        if y < self.bar_top {
-            return true;
-        }
-        if y < self.bar_bottom {
-            return !in_island;
-        }
-        y >= self.panel_bottom || !within(self.panel)
+        y >= self.bar_bottom && (y >= self.panel_bottom || x < self.panel.0 || x >= self.panel.1)
     }
 }
 
@@ -1606,10 +1601,11 @@ impl MenuBar {
         self.place()
     }
 
-    /// The island floats over the desktop: it never reserves the top edge,
-    /// so maximized windows keep the full screen (Bloom / Dynamic Island).
+    /// Whether the bar keeps a strip of the screen for itself, so windows
+    /// are maximized below it: only while it neither auto-hides nor hides
+    /// intelligently.
     fn reserves(&self) -> bool {
-        false
+        !self.hide_setting && !self.smart
     }
 
     /// Where the bar is on screen, shown or not.
@@ -2138,8 +2134,7 @@ impl MenuBar {
         Ok(())
     }
 
-    /// Leaving the island sideways crosses empty top-of-screen glass and
-    /// closes the popup, as a floating notch does.
+    /// Leaving the island sideways still stays inside the full-width bar window.
     pub fn pointer_moved(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
         if self.seeking() {
             self.move_progress(x);
@@ -2895,11 +2890,8 @@ impl MenuBar {
         self.cue = Some((act, x));
     }
 
-    fn build(&mut self, gfx: &Gfx, source: &Look) -> Result<()> {
+    fn build(&mut self, gfx: &Gfx, look: &Look) -> Result<()> {
         let c = &gfx.compositor;
-        let mut look = source.clone();
-        // Floating notch: dark frosted glass, white ink, no full-width bar.
-        look.light = false;
         let scale = look.scale;
         let px = |logical: f32| (logical * scale).round();
         let screen = look.screen;
@@ -2910,7 +2902,7 @@ impl MenuBar {
         } else {
             height
         };
-        let ink = Ink::Light;
+        let ink = if look.light { Ink::Dark } else { Ink::Light };
 
         let root = c.CreateContainerVisual()?;
         root.SetSize(Vector2 {
@@ -2918,6 +2910,23 @@ impl MenuBar {
             Y: visual_height,
         })?;
         let layers = root.Children()?;
+        // Without transparency the bar is solid, as macOS draws it with
+        // "Reduce transparency".
+        let fills = Theme::for_bar(appearance::Look {
+            material: look.material,
+            light: look.light,
+            glass: look.glass,
+        })
+        .fills(gfx)?;
+        for brush in &fills {
+            let fill = c.CreateSpriteVisual()?;
+            fill.SetSize(Vector2 {
+                X: width,
+                Y: height,
+            })?;
+            fill.SetBrush(brush)?;
+            layers.InsertAtTop(&fill)?;
+        }
 
         let place = |layers: &windows::UI::Composition::VisualCollection,
                      item: &LabelBrush,
@@ -2939,14 +2948,60 @@ impl MenuBar {
         };
 
         self.zones.clear();
+        let mut left_end = px(SIDE_MARGIN);
+        if !look.app_name.is_empty() {
+            let name = gfx.text_brush_fitted(
+                &look.app_name,
+                scale,
+                13.0,
+                true,
+                ink,
+                px(220.0).min(width * 0.22),
+            )?;
+            let visual = place(&layers, &name, px(SIDE_MARGIN))?;
+            if look.dim_app {
+                visual.SetOpacity(0.45)?;
+            }
+            left_end += name.width;
+        }
+
+        // Right side, from the edge inward.
         let slop = px(HIT_SLOP);
+        let mut right = width - px(SIDE_MARGIN);
         let status = look.status;
         let symbol = |layers: &[(char, f32)]| gfx.glyph_brush(layers, scale, ink);
         let mut items: Vec<(LabelBrush, Action)> = Vec::new();
+        // The notification bell, when chosen, takes the very end of the bar.
+        if look.widgets.notifications {
+            items.push((
+                symbol(&[(glyph::NOTIFICATIONS, 1.0)])?,
+                Action::Notifications,
+            ));
+        }
         items.push((
-            gfx.text_brush(island_clock_text(&look.clock), scale, false, ink)?,
+            gfx.text_brush(&look.clock, scale, false, ink)?,
             Action::Clock,
         ));
+        items.push((gfx.control_center_brush(scale, ink)?, Action::QuickSettings));
+        // Privacy indicators, as the Windows tray shows them: something is
+        // using the microphone or camera right now.
+        let privacy = status.privacy;
+        for (on, glyph, action) in [
+            (privacy.microphone, glyph::MICROPHONE, Action::Microphone),
+            (privacy.camera, glyph::CAMERA, Action::Camera),
+        ] {
+            if on {
+                items.push((symbol(&[(glyph, 1.0)])?, action));
+            }
+        }
+        if status.buttons.search {
+            items.push((symbol(&[(glyph::SEARCH, 1.0)])?, Action::Search));
+        }
+        if status.bluetooth_on {
+            items.push((symbol(&[(glyph::BLUETOOTH, 1.0)])?, Action::Bluetooth));
+        }
+        // The control center already opens all of quick settings: the network
+        // icon goes straight to the list of networks (issue #55).
         match status.network {
             Network::Wifi { bars, has_internet } => {
                 items.push((
@@ -2982,36 +3037,39 @@ impl MenuBar {
                 Action::Power,
             ));
         }
+        let mut accessory_labels = Vec::new();
+        for device in look.accessories.into_iter().flatten().rev() {
+            let value = device
+                .percent
+                .map_or_else(|| "—".to_owned(), |percent| format!("{percent}%"));
+            accessory_labels.push((items.len(), gfx.text_brush(&value, scale, false, ink)?));
+            let icon = match device.kind {
+                AccessoryKind::Mouse => glyph::MOUSE,
+                AccessoryKind::Headset => glyph::HEADSET,
+            };
+            items.push((symbol(&[(icon, 1.0)])?, Action::AccessoryIndicator));
+        }
+        if let Some(language) = &look.input {
+            items.push((
+                gfx.text_brush(language, scale, false, ink)?,
+                Action::InputLanguage,
+            ));
+        }
+        // The notification area (antivirus, OneDrive, apps in the background)
+        // lives only in the hidden taskbar; this arrow opens its flyout.
         items.push((symbol(&[(glyph::HIDDEN_ICONS, 1.0)])?, Action::HiddenIcons));
-
-        let gap = px(ISLAND_STATUS_GAP);
-        let mut status_width = items.iter().map(|(item, _)| item.width).sum::<f32>();
-        if items.len() > 1 {
-            status_width += gap * (items.len() - 1) as f32;
+        if status.buttons.task_view {
+            items.push((symbol(&[(glyph::TASK_VIEW, 1.0)])?, Action::TaskView));
         }
-        if let Some((_, label)) = &battery_label {
-            status_width += label.width + px(6.0);
+        if status.buttons.widgets {
+            items.push((symbol(&[(glyph::WIDGETS, 1.0)])?, Action::Widgets));
         }
-        let pad = px(ISLAND_INNER_PAD);
-        let music_width = if look.track.is_some() { px(214.0) } else { 0.0 };
-        let inner_gap = if music_width > 0.0 { px(8.0) } else { 0.0 };
-        let content = pad * 2.0 + music_width + inner_gap + status_width;
-        let island = compact_island_span(width, content);
-        let status_left = (island.right - pad - status_width).max(island.left + pad);
-
-        self.island_hits.clear();
-        self.volume_controls = None;
-        self.progress_controls = None;
-        self.usage_viewport = None;
-        self.triggers_span = Span::default();
-        self.panel_span = Span::default();
-        self.draw_island(gfx, &look, &layers, width, height, island, status_left)?;
-        let mut right = island.right - pad;
         let mut speaker = None;
-        for (index, (item, action)) in items.iter().enumerate().rev() {
+        for (index, (item, action)) in items.iter().enumerate() {
             let zone_right = right;
             if let Some((_, label)) = battery_label
                 .iter()
+                .chain(accessory_labels.iter())
                 .find(|(item_index, _)| *item_index == index)
             {
                 right -= label.width;
@@ -3023,16 +3081,75 @@ impl MenuBar {
             if *action == Action::Sound {
                 speaker = Some((left, left + item.width));
             }
-            self.zones.push((left - slop, zone_right + slop, *action));
-            right = left - gap;
+            // The battery icon and its percentage form one control.
+            // Accessory readings are passive status indicators, not controls.
+            if *action != Action::AccessoryIndicator {
+                self.zones.push((left - slop, zone_right + slop, *action));
+            }
+            right = left - px(ITEM_GAP);
         }
+
+        // The system monitor (issue #64), left of the status icons: two
+        // small stacked columns, CPU over memory, then upload over download.
+        if let Some(lines) = &look.monitor {
+            let brushes = lines
+                .iter()
+                .map(|line| gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink))
+                .collect::<Result<Vec<_>>>()?;
+            if self.monitor_widths.0 != scale {
+                self.monitor_widths = (scale, [0.0; 2]);
+            }
+            for (column, pair) in brushes.chunks(2).enumerate() {
+                let widest = pair.iter().map(|brush| brush.width).fold(0.0, f32::max);
+                self.monitor_widths.1[column] = self.monitor_widths.1[column].max(widest);
+            }
+            let widths = self.monitor_widths.1;
+            let zone_right = right;
+            let mut left = right;
+            for column in [1, 0] {
+                left -= widths[column];
+                for (row, brush) in brushes[column * 2..column * 2 + 2].iter().enumerate() {
+                    let top = if row == 0 {
+                        height / 2.0 - brush.height + px(MONITOR_TUCK)
+                    } else {
+                        height / 2.0 - px(MONITOR_TUCK)
+                    };
+                    let visual = c.CreateSpriteVisual()?;
+                    visual.SetSize(Vector2 {
+                        X: brush.width,
+                        Y: brush.height,
+                    })?;
+                    visual.SetOffset(Vector3 {
+                        X: left.round(),
+                        Y: top.round(),
+                        Z: 0.0,
+                    })?;
+                    visual.SetBrush(&brush.brush)?;
+                    layers.InsertAtTop(&visual)?;
+                }
+                if column == 1 {
+                    left -= px(MONITOR_COLUMN_GAP);
+                }
+            }
+            self.zones
+                .push((left - slop, zone_right + slop, Action::SystemMonitor));
+            right = left - px(ITEM_GAP);
+        }
+
+        self.island_hits.clear();
+        self.volume_controls = None;
+        self.progress_controls = None;
+        self.usage_viewport = None;
+        self.triggers_span = Span::default();
+        self.panel_span = Span::default();
+        self.draw_island(gfx, look, &layers, width, height, left_end, right)?;
         let speaker_zone = speaker.filter(|_| look.panel == Some(Island::Volume));
         self.volume_row_span = Span::default();
         if let Some((left, right)) = speaker_zone
             && look.status.volume.is_some()
         {
             let span = volume_span_under((left + right) / 2.0, width, look.scale);
-            let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), &look);
+            let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
             let theme = look.popup_theme();
             let content = popup_surface(
                 gfx,
@@ -3107,7 +3224,7 @@ impl MenuBar {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "The island is laid out in the centered notch, beside the status cluster"
+        reason = "The island is laid out between the measured bar items"
     )]
     fn draw_island(
         &mut self,
@@ -3116,8 +3233,8 @@ impl MenuBar {
         layers: &VisualCollection,
         width: f32,
         bar_height: f32,
-        island: Span,
-        status_left: f32,
+        left_end: f32,
+        right_start: f32,
     ) -> Result<()> {
         let px = |logical: f32| (logical * look.scale).round();
         let style = look.widgets.island_style;
@@ -3153,28 +3270,35 @@ impl MenuBar {
         } else {
             None
         };
-        self.triggers_span = island;
-        let pad = px(ISLAND_INNER_PAD);
-        let music_room = Span {
-            left: island.left + pad,
-            right: status_left.max(island.left + pad),
-        };
         let triggers = match style {
             IslandStyle::Notch => trigger_layout(
-                music_room,
-                (music_room.left + music_room.right) / 2.0,
+                Span {
+                    left: left_end + px(8.0),
+                    right: right_start - px(8.0),
+                },
+                width / 2.0,
                 look.scale,
                 look.track.is_some(),
-                0,
+                look.active_providers.count(),
             ),
             IslandStyle::Bubble => bubble_trigger_layout(
-                music_room,
+                Span {
+                    left: left_end + px(8.0),
+                    right: right_start,
+                },
                 look.scale,
                 prepared_music.as_ref().map(|music| music.width),
-                0,
+                look.active_providers.count(),
             ),
         };
         let [(_, music), (_, usage)] = triggers;
+        let (Some(first), Some(last)) = (music.or(usage), usage.or(music)) else {
+            return Ok(());
+        };
+        self.triggers_span = Span {
+            left: first.left,
+            right: last.right,
+        };
         let geometry = IslandGeometry::new(self.triggers_span, 0.0, look);
         let (compact, compact_height, divider_inset) = match style {
             IslandStyle::Notch => (
@@ -4279,26 +4403,6 @@ fn available_panel(open: Option<Island>, music: bool, usage: bool, volume: bool)
     })
 }
 
-/// Time-only clock for the compact island ("Wed 2 Dec  14:30" → "14:30").
-fn island_clock_text(clock: &str) -> &str {
-    clock.rsplit_once("  ").map(|(_, time)| time).unwrap_or(clock)
-}
-
-/// Centered floating island: at rest ~18% of the monitor, never a full bar.
-fn compact_island_span(width: f32, content: f32) -> Span {
-    if width <= 0.0 {
-        return Span::default();
-    }
-    let rest = (width * ISLAND_REST_FRACTION).round();
-    let cap = (width * ISLAND_MAX_FRACTION).round();
-    let island_width = content.max(rest).min(cap).min(width).max(1.0);
-    let left = ((width - island_width) / 2.0).round().max(0.0);
-    Span {
-        left,
-        right: (left + island_width).min(width),
-    }
-}
-
 fn trigger_layout(
     bounds: Span,
     center: f32,
@@ -5081,28 +5185,10 @@ mod island_tests {
         // Below a bar and beside its popup, the pointer goes through.
         assert!(hit_zones(2).passes(2000, 30));
         assert!(!hit_zones(2).passes(2800, 30));
-        // Beside the island on the top strip the desktop stays clickable.
-        assert!(hit_zones(1).passes(500, 10));
-        assert!(!hit_zones(1).passes(900, 10));
+        assert!(!hit_zones(1).passes(500, 30));
         set_hit_zones(2, None);
         assert!(!hit_zones(2).keeps(at(2800, 10)));
         set_hit_zones(1, None);
-    }
-
-    #[test]
-    fn compact_island_span_is_centered_and_narrow() {
-        let span = compact_island_span(1600.0, 80.0);
-        assert!((span.width() - 1600.0 * ISLAND_REST_FRACTION).abs() < 1.0);
-        assert!((span.left - (1600.0 - span.width()) / 2.0).abs() < 1.0);
-        assert!(span.left > 0.0);
-        assert!(span.right < 1600.0);
-        let wide = compact_island_span(1600.0, 900.0);
-        assert!((wide.width() - 1600.0 * ISLAND_MAX_FRACTION).abs() < 1.0);
-        assert!(wide.left > 0.0 && wide.right < 1600.0);
-        let tiny = compact_island_span(1920.0, 40.0);
-        assert!((tiny.left + tiny.right - 1920.0).abs() < 1.0);
-        assert_eq!(island_clock_text("Wed 2 Dec  14:30"), "14:30");
-        assert_eq!(island_clock_text("14:30"), "14:30");
     }
 
     #[test]
@@ -5266,11 +5352,14 @@ mod island_tests {
             };
             look.status.battery_percentage = mask & 8 != 0;
             bar.apply_look(&gfx, look.clone())?;
-            for action in [Action::Search, Action::TaskView, Action::Widgets] {
+            for (action, on) in [
+                (Action::Search, look.status.buttons.search),
+                (Action::TaskView, look.status.buttons.task_view),
+                (Action::Widgets, look.status.buttons.widgets),
+            ] {
                 assert_eq!(
                     bar.zones.iter().filter(|(_, _, a)| *a == action).count(),
-                    0,
-                    "the compact island does not copy extra taskbar buttons"
+                    usize::from(on)
                 );
             }
             // The battery is the one Power zone. Its percentage must add
@@ -5285,11 +5374,10 @@ mod island_tests {
         look.battery = None;
         bar.apply_look(&gfx, look)?;
         let count = |action: Action| bar.zones.iter().filter(|(_, _, a)| *a == action).count();
-        // Quick Settings stays off the island; network and overflow stay on it.
-        assert_eq!(count(Action::QuickSettings), 0);
+        // Only the control center opens all of quick settings; the network
+        // icon has its own list (issue #55).
+        assert_eq!(count(Action::QuickSettings), 1);
         assert_eq!(count(Action::Network), 1);
-        assert_eq!(count(Action::HiddenIcons), 1);
-        assert_eq!(count(Action::Clock), 1);
         assert_eq!(count(Action::Power), 0);
 
         // The native registry handler reads the real Windows values without
@@ -5332,17 +5420,21 @@ mod island_tests {
         for notifications in [false, true, false] {
             look.widgets.notifications = notifications;
             bar.apply_look(&gfx, look.clone())?;
+            // Zones are pushed from the right edge inward.
             let order: Vec<Action> = bar.zones.iter().map(|(_, _, a)| *a).collect();
-            assert!(
-                !order.contains(&Action::Notifications),
-                "the compact island keeps only music + status, not the bell"
+            let expected: &[Action] = if notifications {
+                &[Action::Notifications, Action::Clock, Action::QuickSettings]
+            } else {
+                &[Action::Clock, Action::QuickSettings]
+            };
+            assert_eq!(order.get(..expected.len()), Some(expected));
+            assert_eq!(
+                order
+                    .iter()
+                    .filter(|a| **a == Action::Notifications)
+                    .count(),
+                usize::from(notifications)
             );
-            assert!(
-                !order.contains(&Action::QuickSettings),
-                "Quick Settings is not a compact-island control"
-            );
-            assert!(order.contains(&Action::Clock));
-            assert!(order.contains(&Action::HiddenIcons));
         }
         // The clock target is not drawn: choosing one keeps the same look.
         let drawn = bar.look.clone();
@@ -6628,7 +6720,7 @@ mod island_tests {
         bar.set_app_name(&gfx, "Muelle animation test")?;
         bar.set_auto_hide(true)?;
         let inside = POINT {
-            x: (bar.bounds.left + bar.bounds.right) / 2,
+            x: bar.bounds.left + 100,
             y: bar.bounds.top,
         };
         let outside = POINT {

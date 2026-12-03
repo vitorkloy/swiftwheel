@@ -34,7 +34,7 @@ Cada um liga e desliga nas Definições → Geral → Módulos. Desligado, some 
 
 ## Dock
 
-Definições → **Dock**. Ligada, o SwiftWheel inicia o `muelle.exe` vendorizado (não precisa instalar nada à parte). O Muelle esconde a barra de tarefas e desenha a dock **sempre embaixo**. Tamanho dos ícones (padrão 40 px), auto-hide e magnificação vêm das Definições; relógio, rede, volume, bateria e o `^` da bandeja (ícones ocultos) ficam à direita e abrem os painéis nativos do Windows. A **ilha** (vidro estreito no topo-centro: música + esses mesmos ícones, estilo Notch ou Bubble) é opt-in e nasce desligada. Mascote, tempo e uso de IA do Muelle ficam desligados — não lê tokens de outros apps.
+Definições → **Dock**. Ligada, o SwiftWheel inicia o `muelle.exe` vendorizado (não precisa instalar nada à parte). O Muelle esconde a barra de tarefas e desenha a dock **sempre embaixo**. Tamanho dos ícones (padrão 40 px), auto-hide e magnificação vêm das Definições; relógio, rede, volume, bateria e o `^` da bandeja (ícones ocultos) ficam à direita e abrem os painéis nativos do Windows. A **barra de menu nativa** do Muelle (largura cheia: o que está a tocar + relógio/rede/volume/bateria) liga junto com a dock. Mascote, tempo e uso de IA do Muelle ficam desligados — não lê tokens de outros apps.
 
 A barra do Windows volta ao desligar o módulo, ao sair do app e se o processo morrer (o próprio Muelle traz um guardião; o SwiftWheel ainda chama `--restore` e desliga o módulo com aviso). Sem Windhawk e sem injeção no `explorer.exe`. Créditos e licença MIT: [THIRD_PARTY.md](THIRD_PARTY.md).
 
