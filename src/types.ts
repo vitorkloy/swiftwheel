@@ -127,22 +127,23 @@ export interface DockSettings {
   iconSize: number;
   /** Guardado por compatibilidade; o Muelle não tem lift em px. */
   liftPx: number;
-  /** Magnificação dos vizinhos no hover. Desligada por padrão. */
+  /** Magnificação dos vizinhos no hover. Ligada por padrão, como no Muelle. */
   magnification: boolean;
+  /** Auto-hide clássico. Desligado por padrão: o Muelle usa ocultação inteligente. */
   autoHide: boolean;
-  /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. */
+  /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. O default (80) é fast. */
   autoHideDelayMs: number;
   /** Sempre embaixo. Valores antigos left/right são migrados. */
   position: "bottom";
   /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
   monitor: "follow-mouse" | "primary";
-  /** Ilha / barra superior. Opt-in; desligada em configs já gravadas. */
+  /** Barra de menu nativa do Muelle. Sempre ligada; não é a ilha estreita custom. */
   menuBar: boolean;
-  /** Segue a ilha: música no Windows, sem credenciais. */
+  /** Música na menuBar nativa. Sem credenciais e sem o painel de uso de IA. */
   menuBarMusic: boolean;
   menuBarIslandStyle: "notch" | "bubble";
   menuBarAutoHide: boolean;
-  /** Só no monitor principal por padrão (o Vitor usa um). */
+  /** A menuBar em todos os monitores, como o default do Muelle. */
   menuBarAllDisplays: boolean;
   menuBarNotifications: boolean;
   pins: DockPin[];

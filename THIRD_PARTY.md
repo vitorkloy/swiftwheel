@@ -11,5 +11,5 @@ ficam junto da cópia vendorizada.
 - Uso: dock nativa Windows (Rust), compilada no CI (`cargo build --release
   --target x86_64-pc-windows-msvc`) e empacotada como `backend/bin/muelle.exe`
   no instalador. O módulo Dock do SwiftWheel liga e desliga esse processo.
-- Cópia: `native/muelle` (commit `8505a709140162534ef234206ba3dd2f9faa0b0d`),
+- Cópia: `native/muelle` (commit `e6f6e400b5886146ab29a9d0f57c0425746c68ec`, v0.1.29),
   com as alterações mínimas descritas em [native/muelle/SWIFTWHEEL.md](native/muelle/SWIFTWHEEL.md).

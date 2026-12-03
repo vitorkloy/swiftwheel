@@ -23,8 +23,8 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_GRACE, START_TIMER, SWITCHER_APPEAR,
-    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
+    App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
+    SWITCHER_TIMER, SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -95,13 +95,6 @@ impl App {
             || !self.windows.iter().any(|window| window.hwnd == hwnd)
         {
             return Ok(());
-        }
-        // Disable this window's DWM transition now, not every tracked window
-        // on every sync: that killed open/close animations (a gray rectangle
-        // at the window's top-left, then an instant disappear).
-        set_window_transitions(hwnd, false);
-        if !self.calmed.contains(&hwnd) {
-            self.calmed.push(hwnd);
         }
         // The window has already vanished (its system transition is off):
         // the stand-in goes up before anything else, or the desktop shows.
@@ -256,9 +249,6 @@ impl App {
             let Some((from, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
                 continue;
             };
-            if (from.right - from.left).abs() < 8 || (from.bottom - from.top).abs() < 8 {
-                continue;
-            }
             if let Some(flight) = Flight::start(
                 &self.gfx,
                 hwnd,
@@ -295,6 +285,7 @@ impl App {
             return Ok(());
         }
         self.switching = true;
+        self.sync_companion();
         self.close_preview();
         self.close_group_view();
         self.flights.clear();
@@ -309,65 +300,14 @@ impl App {
             self.last_frame = Instant::now();
             self.place_windows()?;
             self.render()?;
+        } else {
+            // An always-visible Dock may not redraw when the switcher opens.
+            self.sync_weather();
         }
         if let Err(error) = self.start_following() {
             eprintln!("muelle: Alt+Tab: {error:#}");
         }
         Ok(())
-    }
-
-    /// Start or Search came to the front (or uncloaked), or the user pressed
-    /// Win (`HSHELL_TASKMAN`): keep an auto-hidden dock visible and reserve
-    /// its strip so the flyout sits above it, not over it.
-    ///
-    /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
-    /// uncloaks the host first. `check_start_menu` waits `START_GRACE` so a
-    /// false-negative detector does not hide the dock the same frame.
-    pub(super) fn start_menu_opened(&mut self) -> Result<()> {
-        self.start_opened_at = Some(Instant::now());
-        if self.start_open {
-            self.raise_over_shell()?;
-            return Ok(());
-        }
-        self.start_open = true;
-        self.close_preview();
-        self.close_group_view();
-        // SAFETY: Timers on our own window.
-        unsafe {
-            SetTimer(Some(self.input), START_TIMER, SWITCHER_POLL_MS, None);
-            let _ = KillTimer(Some(self.input), HIDE_TIMER);
-        }
-        if !self.fullscreen {
-            self.slide.target = 0.0;
-            self.last_frame = Instant::now();
-        }
-        self.reserve_work_area()?;
-        self.raise_over_shell()?;
-        self.render()
-    }
-
-    pub(super) fn check_start_menu(&mut self) -> Result<()> {
-        if tracker::start_menu_open() || tracker::win_key_down() {
-            self.start_opened_at = Some(Instant::now());
-            return self.raise_over_shell();
-        }
-        if self
-            .start_opened_at
-            .is_some_and(|since| since.elapsed() < START_GRACE)
-        {
-            return Ok(());
-        }
-        self.start_open = false;
-        self.start_opened_at = None;
-        unsafe {
-            let _ = KillTimer(Some(self.input), START_TIMER);
-        }
-        self.reserve_work_area()?;
-        self.hide_if_unused()
-    }
-
-    pub(super) fn raise_over_shell(&mut self) -> Result<()> {
-        self.place_windows()
     }
 
     pub(super) fn check_task_switcher(&mut self) -> Result<()> {
@@ -384,8 +324,12 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.input), SWITCHER_TIMER);
         }
-        self.stop_following()?;
-        self.hide_if_unused()
+        let result = self.stop_following().and_then(|()| self.hide_if_unused());
+        // No followed selection means stop_following can skip rendering.
+        // Resume retained clocks even if another surface failed to update.
+        self.sync_weather();
+        self.sync_companion();
+        result
     }
 
     /// Starts following the switcher's selection, when it can be known:
@@ -573,26 +517,15 @@ impl App {
     /// Refreshes open windows and recomposes the dock if anything changed.
     pub(super) fn sync(&mut self) -> Result<()> {
         let attention_changed = self.read_windows();
-        if self
-            .preview
-            .as_ref()
-            .is_some_and(|view| !view.matches(&self.windows_of(&view.app_id)))
-        {
-            self.close_preview();
-        }
+        self.sync_preview()?;
+        let windows = &self.windows;
         self.last_rects
-            .retain(|hwnd, _| self.windows.iter().any(|window| window.hwnd == *hwnd));
+            .retain(|hwnd, _| windows.iter().any(|window| window.hwnd == *hwnd));
         let tracked: Vec<isize> = self.windows.iter().map(|window| window.hwnd).collect();
         for hwnd in tracked {
             self.remember_rect(hwnd);
         }
-        let running_before: Vec<String> = self
-            .roster
-            .apps()
-            .into_iter()
-            .filter(|app| app.running)
-            .map(|app| app.id)
-            .collect();
+        self.calm_windows();
         let recent_before = self.roster.recent().to_vec();
         let mut refined = false;
         for window in &self.windows {
@@ -647,30 +580,10 @@ impl App {
                 self.minimized.push(hwnd);
             }
         }
-        // Re-enable DWM transitions on windows that are no longer minimized
-        // so open/close animations play. Leave them off while minimized or
-        // flying so the genie stays the only minimize motion.
-        let minimized = &self.minimized;
-        let flights = &self.flights;
-        self.calmed.retain(|hwnd| {
-            let flying = flights.iter().any(|flight| flight.hwnd == *hwnd);
-            let keep = flying || minimized.contains(hwnd);
-            if !keep {
-                set_window_transitions(*hwnd, true);
-            }
-            keep && self.windows.iter().any(|window| window.hwnd == *hwnd)
-        });
         self.sync_thumbnails();
         let minimized = &self.minimized;
         self.snapshots.retain(|(hwnd, _)| minimized.contains(hwnd));
 
-        if self.started {
-            for app in self.roster.apps() {
-                if app.running && !running_before.iter().any(|id| id == &app.id) {
-                    self.start_bounce(app.id, None);
-                }
-            }
-        }
         if changed || self.minimized != minimized_before {
             self.refresh()?;
         }
@@ -695,12 +608,6 @@ impl App {
     pub(super) fn on_foreground_changed(&mut self) -> Result<()> {
         self.close_preview();
         let foreground = tracker::foreground_window();
-        if tracker::is_start_menu(HWND(foreground as *mut _)) || tracker::start_menu_open() {
-            return self.start_menu_opened();
-        }
-        if self.start_open {
-            self.check_start_menu()?;
-        }
         let identity_changed = self.tracker.refresh_browser(foreground);
         self.flights.retain(|flight| flight.is_current(foreground));
         if identity_changed {

@@ -62,8 +62,8 @@ use windows::{
             SWP_SHOWWINDOW, SetCursor, SetTimer, SetWindowPos, SetWindowsHookExW,
             UnhookWindowsHookEx, WH_MOUSE_LL, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
             WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-            WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SETTINGCHANGE,
-            WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_NOACTIVATE,
+            WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+            WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_NOACTIVATE,
             WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -79,7 +79,7 @@ use crate::{
     mascot,
     media::{self, Control as MediaControl, Track},
     scene::Theme,
-    strings,
+    strings, tray,
     usage::{
         self, ActiveProviders, Monitor as UsageMonitor, Provider, ProviderUsage, Snapshot, State,
     },
@@ -93,6 +93,8 @@ const ITEM_GAP: f32 = 16.0;
 const HIT_SLOP: f32 = 7.0;
 
 const MEDIA_CHANGED: u32 = WM_APP + 28;
+const TRAY_CHANGED: u32 = WM_APP + 52;
+const TRAY_REGISTRY_CHANGED: u32 = WM_APP + 53;
 const VOLUME_CAPTURE_LOST: u32 = WM_APP + 31;
 const AUDIO_CHANGED: u32 = WM_APP + 32;
 const AUDIO_TICK: u32 = WM_APP + 33;
@@ -252,6 +254,7 @@ enum Action {
     TaskView,
     Widgets,
     HiddenIcons,
+    TrayIcon(u64),
     InputLanguage,
     Microphone,
     Camera,
@@ -293,6 +296,7 @@ struct Status {
 /// What the bar was last drawn for.
 #[derive(Clone, PartialEq)]
 struct Look {
+    tray: tray::Snapshot,
     accessories: [Option<AccessoryReading>; 2],
     /// The system monitor's lines (see `MenuBar::monitor_lines`) while on.
     monitor: Option<[String; 4]>,
@@ -438,6 +442,7 @@ struct VolumeTrack {
 enum IslandAction {
     Toggle(Island),
     Media(MediaControl),
+    Player(u64),
     Volume(VolumeTrack),
     Seek(Span),
     Mute,
@@ -611,6 +616,8 @@ pub struct MenuBar {
     appbar: Option<AppBar>,
     app_name: String,
     look: Option<Look>,
+    tray: Option<tray::Watch>,
+    tray_registry: Option<RegistryWatch>,
     /// Clickable spans, in window pixels.
     zones: Vec<(f32, f32, Action)>,
     visible: bool,
@@ -671,6 +678,9 @@ pub struct MenuBar {
     visual_height: i32,
     triggers_span: Span,
     panel_span: Span,
+    /// The widest free stretch of the bar, where the mascot can walk (see
+    /// `walkway`), in window pixels; empty when there is too little.
+    walk_span: Span,
     island_hits: Vec<IslandHit>,
     outside_click_hook: Option<HHOOK>,
     keyboard: Option<keyboard::MusicKeyboard>,
@@ -710,6 +720,7 @@ pub enum MirrorEvent {
     Press(f32, f32),
     /// Button up: ends a drag, or else is a click.
     Release(f32, f32),
+    Context(f32, f32),
     /// The mouse capture was lost during a drag.
     CaptureLost,
     PointerMoved(f32, f32),
@@ -736,6 +747,10 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_LBUTTONUP => {
             let (x, y) = at();
             MirrorEvent::Release(x, y)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = at();
+            MirrorEvent::Context(x, y)
         }
         WM_MOUSEMOVE => {
             let (x, y) = at();
@@ -806,6 +821,11 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
         }
         MUSIC_FOCUS_LOST => app::menu_bar_music_focus_lost(),
+        TRAY_CHANGED => app::menu_bar_tray_changed(false),
+        TRAY_REGISTRY_CHANGED => app::menu_bar_tray_changed(true),
+        WM_RBUTTONUP => {
+            app::menu_bar_tray_context((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32)
+        }
         WM_LBUTTONDOWN => {
             launcher::note_menu_bar_press();
             app::menu_bar_slider_press((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32);
@@ -1254,7 +1274,8 @@ fn draw_usage_row(
             )?;
         }
         if usage.state == State::Unavailable
-            || usage.age_minutes().is_some_and(|minutes| minutes > 5)
+            || (usage.local_account.is_none()
+                && usage.age_minutes().is_some_and(|minutes| minutes > 5))
         {
             add_panel_text(
                 gfx,
@@ -1317,20 +1338,25 @@ fn draw_usage_row(
             State::SignIn if provider == Provider::Claude => text.usage_claude_sign_in,
             State::SignIn if provider == Provider::Gemini => text.usage_gemini_sign_in,
             State::SignIn => text.usage_sign_in,
+            State::Ready | State::Unavailable if usage.local_account.is_some() => {
+                text.usage_claude_sign_in
+            }
             State::Ready | State::Unavailable => text.usage_unavailable,
         };
-        add_panel_text(
-            gfx,
-            layers,
-            message,
-            left + px(53.0),
-            y + px(43.0),
-            scale,
-            12.0,
-            false,
-            ink,
-            0.72,
-        )?;
+        for (index, line) in message.lines().take(2).enumerate() {
+            let label =
+                gfx.text_brush_fitted(line, scale, 12.0, false, ink, (width - px(67.0)).max(1.0))?;
+            add_visual(
+                c,
+                layers,
+                &label.brush.cast()?,
+                left + px(53.0),
+                y + px(43.0 + index as f32 * 18.0),
+                label.width,
+                label.height,
+            )?
+            .SetOpacity(0.72)?;
+        }
     }
     Ok(())
 }
@@ -1492,6 +1518,7 @@ impl MenuBar {
             visual_height: 0,
             triggers_span: Span::default(),
             panel_span: Span::default(),
+            walk_span: Span::default(),
             island_hits: Vec::new(),
             outside_click_hook: None,
             keyboard: None,
@@ -1504,6 +1531,19 @@ impl MenuBar {
                 .flatten(),
             privacy_watch: primary
                 .then(|| status::watch_privacy(hwnd.0 as isize, REGISTRY_CHANGED))
+                .flatten(),
+            tray: primary
+                .then(|| tray::Watch::new(hwnd.0 as isize, TRAY_CHANGED))
+                .flatten(),
+            tray_registry: primary
+                .then(|| {
+                    RegistryWatch::new(
+                        tray::registry_path(),
+                        true,
+                        hwnd.0 as isize,
+                        TRAY_REGISTRY_CHANGED,
+                    )
+                })
                 .flatten(),
             settings_watch: primary
                 .then(|| status::watch_taskbar_settings(hwnd.0 as isize, REGISTRY_CHANGED))
@@ -1731,10 +1771,12 @@ impl MenuBar {
         bar.media = self.media.take();
         bar.audio = self.audio.take();
         bar.usage = self.usage.take();
+        bar.tray = self.tray.take();
         let result = action(bar);
         self.media = bar.media.take();
         self.audio = bar.audio.take();
         self.usage = bar.usage.take();
+        self.tray = bar.tray.take();
         result
     }
 
@@ -2426,6 +2468,40 @@ impl MenuBar {
         }
     }
 
+    pub fn tray_changed(&mut self, gfx: &Gfx, registry: bool) -> Result<()> {
+        if registry {
+            if let Some(watch) = &mut self.tray_registry {
+                watch.arm();
+            }
+            if let Some(tray) = &self.tray {
+                tray.refresh();
+            }
+            return Ok(());
+        }
+        if let Some(mut look) = self.look.clone() {
+            look.tray = self
+                .tray
+                .as_ref()
+                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot);
+            self.apply_look(gfx, look)?;
+        }
+        Ok(())
+    }
+
+    pub fn tray_context(&self, x: f32, y: f32) {
+        if y < 0.0 || y >= HEIGHT * self.look.as_ref().map_or(1.0, |look| look.scale) {
+            return;
+        }
+        if let Some((_, _, Action::TrayIcon(id))) = self
+            .zones
+            .iter()
+            .find(|(left, right, _)| x >= *left && x < *right)
+            && let Some(tray) = &self.tray
+        {
+            tray.invoke(*id, true);
+        }
+    }
+
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
         if let Some(action) = self
             .island_hits
@@ -2463,6 +2539,13 @@ impl MenuBar {
                     }
                     return self.progress_tick(gfx);
                 }
+                IslandAction::Player(id) => {
+                    self.cancel_progress();
+                    if let Some(media) = &self.media {
+                        media.select(id);
+                    }
+                    return Ok(());
+                }
                 IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()), // Handled on press/drag.
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
@@ -2487,12 +2570,9 @@ impl MenuBar {
         // A second click on the speaker closes its slider, as macOS does.
         let volume_was_open = self.panel == Some(Island::Volume);
         self.dismiss_island(gfx)?;
-        // Last matching zone wins: the `^` is added after the status cluster
-        // to its right, so a slop overlap must not steal Overflow for QS.
         let hit = self
             .zones
             .iter()
-            .rev()
             .find(|(left, right, _)| x >= *left && x < *right);
         // Where a flyout opened from this item should hang: under its centre.
         let anchor = hit.map_or((0, 0), |(left, right, _)| {
@@ -2502,6 +2582,11 @@ impl MenuBar {
             )
         });
         match hit.map(|(_, _, action)| *action) {
+            Some(Action::TrayIcon(id)) => {
+                if let Some(tray) = &self.tray {
+                    tray.invoke(id, false);
+                }
+            }
             Some(Action::AccessoryIndicator) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings(),
             Some(Action::Notifications) => launcher::open_notifications(),
@@ -2601,6 +2686,10 @@ impl MenuBar {
         }
         let appearance = appearance::menu_bar();
         let look = Look {
+            tray: self
+                .tray
+                .as_ref()
+                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot),
             accessories: self.accessories.as_ref().map_or([None, None], |monitor| {
                 accessory_readings(&monitor.snapshot())
             }),
@@ -2812,6 +2901,33 @@ impl MenuBar {
     }
 
     /// Whether the bar is on screen now.
+    /// Where the mascot can walk in the bar now, with the bar's scale: the
+    /// primary bar's free stretch while it shows, with no popup open.
+    pub fn walkway(&self) -> Option<(RECT, f32)> {
+        let look = self.look.as_ref()?;
+        (self.mirror.is_none()
+            && self.shown()
+            && self.hide_until.is_none()
+            && self.panel.is_none()
+            && self.walk_span.width() > 0.0)
+            .then(|| {
+                (
+                    RECT {
+                        left: self.bounds.left + self.walk_span.left as i32,
+                        top: self.bounds.top,
+                        right: self.bounds.left + self.walk_span.right as i32,
+                        bottom: self.bounds.bottom,
+                    },
+                    look.scale,
+                )
+            })
+    }
+
+    /// The bar's window: what keeps the mascot above it while it walks there.
+    pub fn window(&self) -> HWND {
+        self.hwnd
+    }
+
     fn shown(&self) -> bool {
         self.visible && (!self.auto_hide || self.revealed)
     }
@@ -2949,6 +3065,7 @@ impl MenuBar {
 
         self.zones.clear();
         let mut left_end = px(SIDE_MARGIN);
+        let slop = px(HIT_SLOP);
         if !look.app_name.is_empty() {
             let name = gfx.text_brush_fitted(
                 &look.app_name,
@@ -2965,8 +3082,52 @@ impl MenuBar {
             left_end += name.width;
         }
 
+        if let Some(lines) = &look.monitor {
+            let brushes = lines
+                .iter()
+                .map(|line| gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink))
+                .collect::<Result<Vec<_>>>()?;
+            if self.monitor_widths.0 != scale {
+                self.monitor_widths = (scale, [0.0; 2]);
+            }
+            for (column, pair) in brushes.chunks(2).enumerate() {
+                let widest = pair.iter().map(|brush| brush.width).fold(0.0, f32::max);
+                self.monitor_widths.1[column] = self.monitor_widths.1[column].max(widest);
+            }
+            let widths = self.monitor_widths.1;
+            let zone_left = left_end + px(ITEM_GAP);
+            let mut left = zone_left;
+            for column in 0..2 {
+                for (row, brush) in brushes[column * 2..column * 2 + 2].iter().enumerate() {
+                    let top = if row == 0 {
+                        height / 2.0 - brush.height + px(MONITOR_TUCK)
+                    } else {
+                        height / 2.0 - px(MONITOR_TUCK)
+                    };
+                    let visual = c.CreateSpriteVisual()?;
+                    visual.SetSize(Vector2 {
+                        X: brush.width,
+                        Y: brush.height,
+                    })?;
+                    visual.SetOffset(Vector3 {
+                        X: left.round(),
+                        Y: top.round(),
+                        Z: 0.0,
+                    })?;
+                    visual.SetBrush(&brush.brush)?;
+                    layers.InsertAtTop(&visual)?;
+                }
+                left += widths[column];
+                if column == 0 {
+                    left += px(MONITOR_COLUMN_GAP);
+                }
+            }
+            self.zones
+                .push((zone_left - slop, left + slop, Action::SystemMonitor));
+            left_end = left + px(ITEM_GAP);
+        }
+
         // Right side, from the edge inward.
-        let slop = px(HIT_SLOP);
         let mut right = width - px(SIDE_MARGIN);
         let status = look.status;
         let symbol = |layers: &[(char, f32)]| gfx.glyph_brush(layers, scale, ink);
@@ -3055,6 +3216,17 @@ impl MenuBar {
                 Action::InputLanguage,
             ));
         }
+        for icon in look.tray.icons().iter().rev() {
+            let side = px(16.0);
+            items.push((
+                LabelBrush {
+                    brush: gfx.icon_brush(&icon.image, side as u32)?,
+                    width: side,
+                    height: side,
+                },
+                Action::TrayIcon(icon.id),
+            ));
+        }
         // The notification area (antivirus, OneDrive, apps in the background)
         // lives only in the hidden taskbar; this arrow opens its flyout.
         items.push((symbol(&[(glyph::HIDDEN_ICONS, 1.0)])?, Action::HiddenIcons));
@@ -3089,53 +3261,6 @@ impl MenuBar {
             right = left - px(ITEM_GAP);
         }
 
-        // The system monitor (issue #64), left of the status icons: two
-        // small stacked columns, CPU over memory, then upload over download.
-        if let Some(lines) = &look.monitor {
-            let brushes = lines
-                .iter()
-                .map(|line| gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink))
-                .collect::<Result<Vec<_>>>()?;
-            if self.monitor_widths.0 != scale {
-                self.monitor_widths = (scale, [0.0; 2]);
-            }
-            for (column, pair) in brushes.chunks(2).enumerate() {
-                let widest = pair.iter().map(|brush| brush.width).fold(0.0, f32::max);
-                self.monitor_widths.1[column] = self.monitor_widths.1[column].max(widest);
-            }
-            let widths = self.monitor_widths.1;
-            let zone_right = right;
-            let mut left = right;
-            for column in [1, 0] {
-                left -= widths[column];
-                for (row, brush) in brushes[column * 2..column * 2 + 2].iter().enumerate() {
-                    let top = if row == 0 {
-                        height / 2.0 - brush.height + px(MONITOR_TUCK)
-                    } else {
-                        height / 2.0 - px(MONITOR_TUCK)
-                    };
-                    let visual = c.CreateSpriteVisual()?;
-                    visual.SetSize(Vector2 {
-                        X: brush.width,
-                        Y: brush.height,
-                    })?;
-                    visual.SetOffset(Vector3 {
-                        X: left.round(),
-                        Y: top.round(),
-                        Z: 0.0,
-                    })?;
-                    visual.SetBrush(&brush.brush)?;
-                    layers.InsertAtTop(&visual)?;
-                }
-                if column == 1 {
-                    left -= px(MONITOR_COLUMN_GAP);
-                }
-            }
-            self.zones
-                .push((left - slop, zone_right + slop, Action::SystemMonitor));
-            right = left - px(ITEM_GAP);
-        }
-
         self.island_hits.clear();
         self.volume_controls = None;
         self.progress_controls = None;
@@ -3143,6 +3268,26 @@ impl MenuBar {
         self.triggers_span = Span::default();
         self.panel_span = Span::default();
         self.draw_island(gfx, look, &layers, width, height, left_end, right)?;
+        // The free stretches either side of the island, or the whole middle
+        // without one: the widest, kept clear of the items, is the mascot's.
+        let clear = px(16.0);
+        let gaps = if self.triggers_span.width() > 0.0 {
+            [
+                (left_end, self.triggers_span.left),
+                (self.triggers_span.right, right),
+            ]
+        } else {
+            [(left_end, right), (0.0, 0.0)]
+        };
+        self.walk_span = gaps
+            .into_iter()
+            .map(|(from, to)| Span {
+                left: from + clear,
+                right: to - clear,
+            })
+            .max_by(|a, b| a.width().total_cmp(&b.width()))
+            .filter(|span| span.width() >= px(120.0))
+            .unwrap_or_default();
         let speaker_zone = speaker.filter(|_| look.panel == Some(Island::Volume));
         self.volume_row_span = Span::default();
         if let Some((left, right)) = speaker_zone
@@ -3593,11 +3738,12 @@ impl MenuBar {
             });
             self.position_usage_body()?;
         }
-        let newest_age = providers
+        // One source-neutral timestamp must not make older observations look fresh.
+        let oldest_age = providers
             .iter()
             .filter_map(|provider| provider.1.age_minutes())
-            .min();
-        if let Some(minutes) = newest_age {
+            .max();
+        if let Some(minutes) = oldest_age {
             let status = format!("{} {minutes} min", title.usage_updated);
             let label = gfx.text_brush_sized(&status, scale, 11.0, false, ink)?;
             add_visual(
@@ -3625,18 +3771,76 @@ impl MenuBar {
         let px = |v| geometry.px(v);
         let c = &gfx.compositor;
         let ink = geometry.ink();
-        add_panel_text(
-            gfx,
-            layers,
-            strings::text().media_title,
-            px(26.0),
-            px(15.0),
+        let selected = track
+            .players
+            .iter()
+            .position(|player| player.id == track.player);
+        let source = selected.map(|index| {
+            let name = &track.players[index].name;
+            let name = if name.is_empty() {
+                strings::text().media_title
+            } else {
+                name
+            };
+            if track.players.len() > 1 {
+                format!("{name} · {}/{}", index + 1, track.players.len())
+            } else {
+                name.to_owned()
+            }
+        });
+        let multiple = track.players.len() > 1;
+        let label = gfx.text_brush_fitted(
+            source.as_deref().unwrap_or(strings::text().media_title),
             geometry.scale,
             12.5,
             true,
             ink,
-            0.88,
+            geometry.width - px(if multiple { 156.0 } else { 78.0 }),
         )?;
+        add_visual(
+            c,
+            layers,
+            &label.brush.cast()?,
+            px(26.0),
+            px(15.0),
+            label.width,
+            label.height,
+        )?
+        .SetOpacity(0.88)?;
+        for (direction, glyph, right) in [(-1, '\u{E76B}', 114.0), (1, '\u{E76C}', 82.0)] {
+            if let Some(id) = track.adjacent_player(direction) {
+                let x = geometry.width - px(right);
+                let size = px(28.0);
+                add_rounded_box(
+                    c,
+                    layers,
+                    x,
+                    px(9.0),
+                    size,
+                    size,
+                    px(7.0),
+                    geometry.control_fill(),
+                    Some(geometry.border()),
+                )?;
+                let symbol = gfx.glyph_brush(&[(glyph, 0.75)], geometry.scale, ink)?;
+                add_visual(
+                    c,
+                    layers,
+                    &symbol.brush.cast()?,
+                    x + (size - symbol.width) / 2.0,
+                    px(9.0) + (size - symbol.height) / 2.0,
+                    symbol.width,
+                    symbol.height,
+                )?;
+                self.island_hits.push(geometry.hit(
+                    x,
+                    px(9.0),
+                    size,
+                    size,
+                    IslandAction::Player(id),
+                ));
+            }
+        }
         let chevron = gfx.glyph_brush(&[('', 0.72)], geometry.scale, ink)?;
         let x = geometry.width - px(22.0) - chevron.width;
         add_visual(
@@ -4741,7 +4945,10 @@ fn usage_moment(
         .find_map(|provider| {
             let previous = old.get(provider);
             let current = new.get(provider);
-            if previous.state != State::Ready || current.state != State::Ready {
+            if previous.state != State::Ready
+                || current.state != State::Ready
+                || previous.local_account != current.local_account
+            {
                 return None;
             }
             let before_window = previous.main_window()?;
@@ -4862,12 +5069,11 @@ fn draw_compact_usage(
                 )?;
             }
         }
-        if half >= px(84.0) {
-            let ring = gfx.usage_ring(
-                usage.main_window().map(|window| window.used_percent),
-                scale,
-                *accent,
-            )?;
+        // Missing credentials or a failed request is unknown usage, not 0%.
+        if half >= px(84.0)
+            && let Some(window) = usage.main_window()
+        {
+            let ring = gfx.usage_ring(Some(window.used_percent), scale, *accent)?;
             add_visual(
                 c,
                 content,
@@ -5118,6 +5324,8 @@ fn draw_bubble_player(
 
 impl Drop for MenuBar {
     fn drop(&mut self) {
+        self.tray_registry = None;
+        self.tray = None;
         self.keyboard = None;
         self.cancel_progress();
         self.search_watch = None;
@@ -5153,6 +5361,58 @@ impl Drop for MenuBar {
 #[cfg(test)]
 mod island_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Hidden compositor fixture; reads current tray icons without invoking them"]
+    fn native_tray_icons_build_their_own_click_zones() -> Result<()> {
+        use anyhow::Context;
+        use windows::Win32::System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        };
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        let mut bar = MenuBar::create(&gfx, false, false, false, MenuBarWidgets::default())?;
+        bar.set_visible(false)?;
+        let start = Instant::now();
+        while bar
+            .tray
+            .as_ref()
+            .is_none_or(|t| t.snapshot().icons().is_empty())
+            && start.elapsed() < Duration::from_secs(8)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let snapshot = bar.tray.as_ref().context("tray worker")?.snapshot();
+        anyhow::ensure!(
+            !snapshot.icons().is_empty(),
+            "no Windows-visible tray icons on this desktop"
+        );
+        let mut look = bar.look.clone().context("initial menu bar look")?;
+        look.tray = snapshot.clone();
+        for light in [false, true] {
+            look.light = light;
+            bar.apply_look(&gfx, look.clone())?;
+            for icon in snapshot.icons() {
+                let zones: Vec<_> = bar
+                    .zones
+                    .iter()
+                    .filter(|(_, _, a)| *a == Action::TrayIcon(icon.id))
+                    .collect();
+                assert_eq!(zones.len(), 1);
+                assert!(zones[0].1 > zones[0].0);
+            }
+            assert!(bar.zones.iter().any(|(_, _, a)| *a == Action::HiddenIcons));
+            assert!(!bar.visible);
+        }
+        Ok(())
+    }
 
     #[test]
     fn each_bar_keeps_its_own_popup_clicks() {
@@ -5542,7 +5802,7 @@ mod island_tests {
 
     #[test]
     #[ignore = "Hidden compositor fixture; synthetic monitor readings"]
-    fn native_system_monitor_keeps_its_place_and_samples_only_while_shown() -> Result<()> {
+    fn native_system_monitor_sits_beside_the_app_name_and_samples_only_while_shown() -> Result<()> {
         use anyhow::Context;
         use windows::Win32::System::WinRT::{
             CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
@@ -5571,6 +5831,17 @@ mod island_tests {
             right: 1920,
             bottom: 1080,
         };
+        look.scale = 1.0;
+        look.app_name = "Explorador de Windows".into();
+        let title = gfx.text_brush_fitted(
+            &look.app_name,
+            look.scale,
+            13.0,
+            true,
+            if look.light { Ink::Dark } else { Ink::Light },
+            220.0_f32.min(1920.0 * 0.22),
+        )?;
+        let app_name_end = SIDE_MARGIN + title.width;
         let lines = |cpu: &str, down: &str| {
             [
                 format!("CPU {cpu}"),
@@ -5591,18 +5862,14 @@ mod island_tests {
         look.monitor = Some(lines("5%", "0 KB/s"));
         bar.apply_look(&gfx, look.clone())?;
         let narrow = zone(&bar).context("monitor zone")?;
-        // The last zone pushed is the leftmost: the monitor sits left of
-        // every status icon.
-        assert_eq!(
-            bar.zones.last().map(|(_, _, action)| *action),
-            Some(Action::SystemMonitor)
-        );
+        assert!(narrow.0 > app_name_end);
+        assert!(narrow.1 < 1920.0 / 2.0);
         look.monitor = Some(lines("100%", "35,5 MB/s"));
         bar.apply_look(&gfx, look.clone())?;
         let wide = zone(&bar).context("monitor zone")?;
-        assert!(wide.0 < narrow.0 && wide.1 == narrow.1);
+        assert!(wide.0 == narrow.0 && wide.1 > narrow.1);
         // Narrower digits again: the columns keep their widest size, so the
-        // rest of the bar does not shift back and forth.
+        // app title and island do not shift back and forth.
         look.monitor = Some(lines("5%", "0 KB/s"));
         bar.apply_look(&gfx, look)?;
         assert_eq!(zone(&bar), Some(wide));
@@ -5797,6 +6064,7 @@ mod island_tests {
                     })
                     .collect(),
                 fetched_at: Some(std::time::SystemTime::now()),
+                local_account: None,
             };
         }
         let opencode = &mut look.usage.providers[Provider::OpenCode as usize];
@@ -6069,6 +6337,25 @@ mod island_tests {
         look.status = bar.status;
         look.panel = Some(Island::Music);
         look.track = Some(Track::test_fixture());
+        let track = look.track.as_mut().context("player selector fixture")?;
+        track.player = 1;
+        track.players = vec![
+            media::Player {
+                id: 1,
+                name: "A very long player name · مشغل الموسيقى".into(),
+                playing: true,
+            },
+            media::Player {
+                id: 2,
+                name: "Browser".into(),
+                playing: false,
+            },
+            media::Player {
+                id: 3,
+                name: "Video".into(),
+                playing: true,
+            },
+        ];
         for style in [IslandStyle::Notch, IslandStyle::Bubble] {
             look.widgets.island_style = style;
             for scale in [1.0, 1.25, 1.5, 2.0] {
@@ -6082,6 +6369,32 @@ mod island_tests {
                     look.light = light;
                     look.glass = glass;
                     bar.build(&gfx, &look)?;
+                    let selector: Vec<_> = bar
+                        .island_hits
+                        .iter()
+                        .filter_map(|hit| {
+                            if let IslandAction::Player(id) = hit.action {
+                                Some((id, hit.bounds))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    assert_eq!(
+                        selector.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                        [3, 2]
+                    );
+                    for (_, (left, top, right, bottom)) in selector {
+                        assert!(left >= bar.panel_span.left && right <= bar.panel_span.right);
+                        assert!(
+                            top >= (HEIGHT + PANEL_GAP) * scale
+                                && bottom < (HEIGHT + PANEL_GAP + 46.0) * scale
+                        );
+                        assert!(!bar.island_hits.iter().any(|hit| {
+                            matches!(hit.action, IslandAction::Media(_))
+                                && hit.at((left + right) / 2.0, (top + bottom) / 2.0)
+                        }));
+                    }
                     assert!(bar.cover.is_some());
                     assert!(bar.progress_controls.is_some());
                     let capsule = bar
@@ -6296,9 +6609,16 @@ mod island_tests {
                 .iter()
                 .any(|hit| matches!(hit.action, IslandAction::Volume(_) | IslandAction::Mute))
         );
-        look.track.as_mut().context("track")?.timeline = None;
+        let track = look.track.as_mut().context("track")?;
+        track.timeline = None;
+        track.players.truncate(1);
         bar.apply_look(&gfx, look)?;
         assert!(bar.progress_controls.is_none() && !bar.progress_timer);
+        assert!(
+            !bar.island_hits
+                .iter()
+                .any(|hit| matches!(hit.action, IslandAction::Player(_)))
+        );
         Ok(())
     }
 
@@ -6335,6 +6655,7 @@ mod island_tests {
                 resets_at: None,
             }],
             fetched_at: Some(std::time::SystemTime::now() - Duration::from_secs(24 * 60 * 60)),
+            local_account: None,
         };
         let quota: Vec<_> = [300, 10_080, 43_200]
             .into_iter()
@@ -6362,6 +6683,7 @@ mod island_tests {
                         state: State::Ready,
                         windows: quota.clone(),
                         fetched_at: Some(std::time::SystemTime::now()),
+                        local_account: None,
                     };
                     bar.apply_look(&gfx, look.clone())?;
                     let current = bar.look.as_ref().context("rendered Go")?;
@@ -6590,6 +6912,53 @@ mod island_tests {
                 let label = gfx.text_brush_fitted(text, 1.0, 13.0, false, Ink::Dark, 160.0)?;
                 assert!(label.width > 0.0 && label.width <= 160.0);
                 assert!(label.height > 0.0 && label.height < 100.0);
+            }
+            // Desktop-only users need both lines, within the existing row,
+            // including translated scripts and high-DPI displays.
+            for scale in [1.0, 2.0] {
+                for usage in [
+                    ProviderUsage {
+                        state: State::SignIn,
+                        ..Default::default()
+                    },
+                    ProviderUsage {
+                        state: State::Ready,
+                        windows: vec![usage::Window {
+                            label: None,
+                            minutes: 300,
+                            used_percent: 30,
+                            resets_at: None,
+                        }],
+                        fetched_at: Some(std::time::SystemTime::now() - Duration::from_secs(300)),
+                        local_account: Some(serde_json::from_value(
+                            serde_json::json!({"account":"test-account", "organization":"test-org"}),
+                        )?),
+                    },
+                ] {
+                    let root = gfx.compositor.CreateContainerVisual()?;
+                    let layers = root.Children()?;
+                    draw_usage_row(
+                        &gfx,
+                        &layers,
+                        Provider::Claude,
+                        &usage,
+                        rgba(225, 123, 82, 255),
+                        scale,
+                        false,
+                        480.0 * scale,
+                        0.0,
+                    )?;
+                    assert!(layers.Count()? >= 5);
+                    let visuals = layers.First()?;
+                    while visuals.HasCurrent()? {
+                        let visual = visuals.Current()?;
+                        let position = visual.Offset()?;
+                        let size = visual.Size()?;
+                        assert!(position.X + size.X <= 457.0 * scale + 1.0);
+                        assert!(position.Y + size.Y <= ISLAND_ROW_HEIGHT * scale);
+                        visuals.MoveNext()?;
+                    }
+                }
             }
         }
         Ok(())
@@ -6911,6 +7280,83 @@ mod island_tests {
         }
         Ok(())
     }
+
+    #[test]
+    #[ignore = "Requires Windows composition; no windows, credentials or HTTP"]
+    fn compact_usage_rings_require_a_measured_quota_including_real_zero() -> Result<()> {
+        use windows::Win32::System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        };
+        // SAFETY: The dispatcher and off-screen visual tree belong to this thread.
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        for light in [false, true] {
+            for scale in [1.0, 1.5, 2.0] {
+                let geometry = IslandGeometry {
+                    left: 0.0,
+                    top: 0.0,
+                    width: 150.0 * scale,
+                    scale,
+                    light,
+                };
+                for state in [State::Loading, State::SignIn, State::Unavailable] {
+                    let usage = ProviderUsage {
+                        state,
+                        ..Default::default()
+                    };
+                    let root = gfx.compositor.CreateContainerVisual()?;
+                    let layers = root.Children()?;
+                    draw_compact_usage(
+                        &gfx,
+                        &layers,
+                        geometry,
+                        HEIGHT * scale,
+                        &[(Provider::Claude, &usage, rgba(225, 123, 82, 255))],
+                    )?;
+                    assert_eq!(
+                        layers.Count()?,
+                        2,
+                        "unknown quota must only show its logo and dash"
+                    );
+                }
+                for percent in [0, 93, 100] {
+                    let usage = ProviderUsage {
+                        state: State::Ready,
+                        windows: vec![usage::Window {
+                            label: None,
+                            minutes: 300,
+                            used_percent: percent,
+                            resets_at: None,
+                        }],
+                        fetched_at: None,
+                        local_account: None,
+                    };
+                    let root = gfx.compositor.CreateContainerVisual()?;
+                    let layers = root.Children()?;
+                    draw_compact_usage(
+                        &gfx,
+                        &layers,
+                        geometry,
+                        HEIGHT * scale,
+                        &[(Provider::Claude, &usage, rgba(225, 123, 82, 255))],
+                    )?;
+                    assert_eq!(
+                        layers.Count()?,
+                        3,
+                        "real quota must keep its ring, even at zero"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -6930,6 +7376,7 @@ mod mascot_tests {
                     resets_at: None,
                 }],
                 fetched_at: None,
+                local_account: None,
             };
         }
         snapshot
@@ -6979,5 +7426,30 @@ mod mascot_tests {
         after.providers[Provider::Claude as usize].fetched_at =
             now.checked_sub(std::time::Duration::from_secs(60));
         assert!(usage_moment(&before, &after, &active).is_none());
+    }
+
+    #[test]
+    fn desktop_account_or_source_change_is_not_a_quota_reset() -> Result<()> {
+        let mut before = at(Some(95));
+        let mut after = at(Some(0));
+        let mut active = ActiveProviders::default();
+        active.0[Provider::Claude as usize] = true;
+        let account: usage::LocalAccount =
+            serde_json::from_value(serde_json::json!({"account":"a", "organization":"org"}))?;
+        for snapshot in [&mut before, &mut after] {
+            let quota = &mut snapshot.providers[Provider::Claude as usize];
+            quota.fetched_at = Some(std::time::SystemTime::now());
+            quota.local_account = Some(account.clone());
+        }
+        before.providers[Provider::Claude as usize].fetched_at =
+            Some(std::time::SystemTime::now() - Duration::from_secs(1));
+        assert!(usage_moment(&before, &after, &active).is_some());
+        after.providers[Provider::Claude as usize].local_account = Some(serde_json::from_value(
+            serde_json::json!({"account":"b", "organization":"org"}),
+        )?);
+        assert!(usage_moment(&before, &after, &active).is_none());
+        after.providers[Provider::Claude as usize].local_account = None;
+        assert!(usage_moment(&before, &after, &active).is_none());
+        Ok(())
     }
 }

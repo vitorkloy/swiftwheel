@@ -1,6 +1,4 @@
 /target
-__pycache__/
-*.pyc
 node_modules/
 dist/
 # configuración local de cargo (ruta de compilación fuera de OneDrive)

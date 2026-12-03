@@ -17,13 +17,13 @@ pub const CURRENT_VERSION: u32 = 1;
 /// Error reading or saving the configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("no se pudo acceder a `{path}`")]
+    #[error("no se pudo acceder a `{path}`: {source}")]
     Io {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("`{path}` no es una configuración válida")]
+    #[error("`{path}` no es una configuración válida: {source}")]
     Parse {
         path: PathBuf,
         #[source]
@@ -64,6 +64,10 @@ pub struct Config {
     /// The screen edge the dock sits on. Bottom by default, as on macOS;
     /// never the top, which belongs to the menu bar.
     pub dock_position: DockPosition,
+    /// Fixed display interface identity; None preserves automatic edge switching.
+    pub dock_monitor: Option<String>,
+    /// Distance from the chosen screen edge, in logical pixels.
+    pub dock_edge_gap: u32,
     pub dock_density: DockDensity,
     pub dock_auto_hide_speed: DockAutoHideSpeed,
     pub show_start: bool,
@@ -120,8 +124,10 @@ pub struct Config {
     pub menu_bar_all_displays: bool,
     /// Opt-in peripheral monitoring. Off means no accessory reader or queries.
     pub accessory_battery: bool,
-    /// Opt-in weather card; off means no weather requests or resources.
+    /// Weather card; enabled by default.
     pub weather: bool,
+    /// Display preference only: provider data and caches always remain Celsius.
+    pub weather_temperature_unit: WeatherTemperatureUnit,
     /// A coarse Windows fix obtained by Settings with foreground consent.
     pub weather_location: Option<WeatherLocation>,
     /// City resolved from the automatic fix, never the manual city preference.
@@ -141,8 +147,9 @@ pub struct Config {
     /// Which one: Claude's crab by default, the cat, the fox, the capybara,
     /// the mochi or the girl.
     pub mascot_character: MascotCharacter,
-    /// Keep a quiet companion on the visible Dock between events. Opt-in;
-    /// does not prevent automatic hiding or animate in energy saver.
+    /// Keep a lively companion on the visible Dock between events, visiting
+    /// the menu bar now and then. On by default; does not prevent automatic
+    /// hiding or animate in energy saver.
     pub mascot_always_visible: bool,
     /// The mascot also suggests a break after 90 minutes of work without a
     /// pause. Off by default: a reminder is only welcome when asked for.
@@ -199,16 +206,17 @@ pub enum DockPosition {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MascotCharacter {
+    Crab,
     Cat,
     Fox,
     Capybara,
     Mochi,
     Girl,
-    /// Claude's crab. Also what an unknown value from a newer version reads
+    /// Santa. Also what an unknown value from a newer version reads
     /// as (serde needs the fallback variant last).
     #[default]
     #[serde(other)]
-    Crab,
+    Santa,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,8 +257,8 @@ impl DockDensity {
 #[serde(rename_all = "lowercase")]
 pub enum DockAutoHideSpeed {
     Smooth,
-    Fast,
     #[default]
+    Fast,
     #[serde(other)]
     Normal,
 }
@@ -330,7 +338,8 @@ pub enum Appearance {
     Auto,
 }
 
-pub const ICON_SIZE_RANGE: (u32, u32) = (32, 96);
+pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
+pub const DOCK_EDGE_GAP_RANGE: (u32, u32) = (0, 32);
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,12 +350,39 @@ pub enum WeatherLocationMode {
     City,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WeatherTemperatureUnit {
+    Fahrenheit,
+    #[default]
+    #[serde(other)]
+    Celsius,
+}
+
+impl WeatherTemperatureUnit {
+    pub fn convert_celsius(self, value: f32) -> f32 {
+        match self {
+            Self::Celsius => value,
+            Self::Fahrenheit => value * 1.8 + 32.0,
+        }
+    }
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Celsius => "°C",
+            Self::Fahrenheit => "°F",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeatherCity {
     pub label: String,
     pub latitude_e2: i32,
     pub longitude_e2: i32,
+    /// IANA zone from the city lookup, when available. Older saved cities remain valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 impl std::fmt::Debug for WeatherCity {
@@ -362,6 +398,7 @@ impl WeatherCity {
             label,
             latitude_e2,
             longitude_e2,
+            timezone: None,
         };
         city.valid().then_some(city)
     }
@@ -462,6 +499,12 @@ impl Config {
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.icon_size = self.icon_size.clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1);
+        self.dock_edge_gap = self
+            .dock_edge_gap
+            .clamp(DOCK_EDGE_GAP_RANGE.0, DOCK_EDGE_GAP_RANGE.1);
+        self.dock_monitor = self.dock_monitor.filter(|id| {
+            !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+        });
         self.magnified_size = self
             .magnified_size
             .clamp(self.icon_size, MAX_MAGNIFIED_SIZE);
@@ -506,10 +549,12 @@ impl Default for Config {
             auto_hide: false,
             smart_hide: true,
             icon_size: 48,
+            dock_monitor: None,
+            dock_edge_gap: 8,
             magnification: true,
             dock_position: DockPosition::Bottom,
             dock_density: DockDensity::Normal,
-            dock_auto_hide_speed: DockAutoHideSpeed::Normal,
+            dock_auto_hide_speed: DockAutoHideSpeed::Fast,
             show_start: true,
             show_trash: true,
             show_downloads: true,
@@ -531,7 +576,8 @@ impl Default for Config {
             menu_bar_all_displays: true,
             menu_bar_clock_target: None,
             accessory_battery: false,
-            weather: false,
+            weather: true,
+            weather_temperature_unit: WeatherTemperatureUnit::Celsius,
             weather_location: None,
             weather_auto_city: None,
             weather_location_mode: WeatherLocationMode::Auto,
@@ -540,8 +586,8 @@ impl Default for Config {
             show_recents: true,
             bounce_on_open: true,
             mascot: true,
-            mascot_character: MascotCharacter::Crab,
-            mascot_always_visible: false,
+            mascot_character: MascotCharacter::Santa,
+            mascot_always_visible: true,
             mascot_break_reminder: false,
             check_updates: true,
             auto_update: true,
@@ -681,7 +727,23 @@ fn write_config(path: &Path, config: &Config) -> Result<(), ConfigError> {
     };
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, serde_json::to_string_pretty(config)?).map_err(io_error)?;
-    fs::rename(&temporary, path).map_err(io_error)
+    let start = Instant::now();
+    loop {
+        match fs::rename(&temporary, path) {
+            Ok(()) => return Ok(()),
+            // Windows can report ACCESS_DENIED as well as SHARING/LOCK_VIOLATION
+            // while a scanner/reader briefly omits FILE_SHARE_DELETE. Retry only
+            // publication, under the writer lock; never remove the saved file.
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && start.elapsed() < Duration::from_millis(80) =>
+            {
+                thread::sleep(Duration::from_millis(4));
+            }
+            Err(error) => return Err(io_error(error)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -725,6 +787,29 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn temperature_units_preserve_old_defaults_and_round_trip() -> Result<(), serde_json::Error> {
+        use super::WeatherTemperatureUnit::{Celsius, Fahrenheit};
+        let mut config: super::Config =
+            serde_json::from_str(r#"{"weather":false,"language":"es"}"#)?;
+        assert_eq!(config.weather_temperature_unit, Celsius);
+        assert!(!config.weather);
+        config.weather_temperature_unit = Fahrenheit;
+        let saved = serde_json::to_string(&config)?;
+        assert!(saved.contains(r#""weatherTemperatureUnit":"fahrenheit""#));
+        assert_eq!(serde_json::from_str::<super::Config>(&saved)?, config);
+        assert_eq!(
+            serde_json::from_str::<super::Config>(r#"{"weatherTemperatureUnit":"kelvin"}"#)?
+                .weather_temperature_unit,
+            Celsius
+        );
+        for (c, f) in [(0.0, 32.0), (100.0, 212.0), (-40.0, -40.0)] {
+            assert!((Fahrenheit.convert_celsius(c) - f).abs() < 0.001);
+            assert_eq!(Celsius.convert_celsius(c), c);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn weather_city_is_explicit_preserves_auto_fix_and_validates_saved_data()
     -> Result<(), serde_json::Error> {
         let mut config: super::Config = serde_json::from_str("{}")?;
@@ -738,6 +823,7 @@ mod tests {
             label: "Lima, Perú".into(),
             latitude_e2: -1205,
             longitude_e2: -7704,
+            timezone: None,
         });
         assert_eq!(config.weather_coordinates(), automatic);
         assert!(config.selected_weather_city().is_none());
@@ -761,9 +847,12 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn weather_is_opt_in_and_saves_only_a_valid_coarse_fix() -> Result<(), serde_json::Error> {
+    fn weather_is_enabled_by_default_and_saves_only_a_valid_coarse_fix()
+    -> Result<(), serde_json::Error> {
         let older: super::Config = serde_json::from_str("{}")?;
-        assert!(!older.weather && older.weather_location.is_none());
+        assert!(older.weather && older.weather_location.is_none());
+        let disabled: super::Config = serde_json::from_str(r#"{"weather":false}"#)?;
+        assert!(!disabled.weather);
         let location = super::WeatherLocation::from_degrees(38.72237, -9.13931, 1_795_680_000);
         let Some(location) = location else {
             panic!("valid weather coordinate");
@@ -862,13 +951,17 @@ mod tests {
     }
 
     #[test]
-    fn older_configs_keep_the_original_dock_defaults() -> Result<(), serde_json::Error> {
+    fn older_configs_use_the_fast_default_dock_speed() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(r#"{"iconSize":64}"#)?;
         assert!(
             config.show_start && config.show_trash && config.show_downloads && config.pin_explorer
         );
         assert_eq!(config.dock_density.spacing(), (12.0, 9.0));
-        assert_eq!(config.dock_auto_hide_speed.omega(), 24.0);
+        assert_eq!(config.dock_auto_hide_speed, DockAutoHideSpeed::Fast);
+        assert_eq!(
+            Config::default().dock_auto_hide_speed,
+            DockAutoHideSpeed::Fast
+        );
         Ok(())
     }
 
@@ -1039,6 +1132,55 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn settings_save_survives_a_brief_windows_reader_blocking_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = scratch("windows-reader");
+        let initial = Config {
+            pinned: vec!["editor".into()],
+            ..Config::default()
+        };
+        save(&path, &initial)?;
+        // Model a reader/scanner that permits read/write but omits FILE_SHARE_DELETE.
+        let reader = File::options().read(true).share_mode(3).open(&path)?;
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            drop(reader);
+        });
+        let saved = update_preferences(
+            &path,
+            serde_json::Map::from_iter([("iconSize".into(), 64.into())]),
+        );
+        assert!(release.join().is_ok());
+        let saved = saved?;
+        assert_eq!(saved.icon_size, 64);
+        assert_eq!(saved.pinned, initial.pinned);
+        assert_eq!(load(&path)?, Some(saved));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistent_replacement_failure_reports_the_cause_and_preserves_saved_preferences()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = scratch("persistent-reader");
+        let initial = Config::default();
+        save(&path, &initial)?;
+        let reader = File::options().read(true).share_mode(3).open(&path)?;
+        let patch = || serde_json::Map::from_iter([("weather".into(), true.into())]);
+        let error = update_preferences(&path, patch())
+            .err()
+            .ok_or("replacement must fail while the reader holds the saved file")?;
+        assert!(error.to_string().contains("(os error 5)"));
+        assert_eq!(load(&path)?, Some(initial));
+        drop(reader);
+        assert!(update_preferences(&path, patch())?.weather);
+        Ok(())
+    }
+
     #[test]
     fn load_fills_missing_fields_and_preserves_legacy_visibility() {
         let path = scratch("partial");
@@ -1195,14 +1337,21 @@ mod tests {
     }
 
     #[test]
-    fn the_crab_is_the_mascot_unless_the_cat_is_chosen() -> Result<(), serde_json::Error> {
-        assert_eq!(Config::default().mascot_character, MascotCharacter::Crab);
+    fn santa_is_enabled_by_default_without_replacing_saved_mascot_choices()
+    -> Result<(), serde_json::Error> {
+        assert_eq!(Config::default().mascot_character, MascotCharacter::Santa);
+        assert!(Config::default().mascot);
         assert!(!Config::default().mascot_break_reminder);
+        let saved: Config = serde_json::from_str(r#"{"mascot":false,"mascotCharacter":"crab"}"#)?;
+        assert!(!saved.mascot);
+        assert_eq!(saved.mascot_character, MascotCharacter::Crab);
+        let santa: Config = serde_json::from_str(r#"{"mascotCharacter":"santa"}"#)?;
+        assert_eq!(santa.mascot_character, MascotCharacter::Santa);
         let older: Config = serde_json::from_str("{}")?;
-        assert_eq!(older.mascot_character, MascotCharacter::Crab);
-        assert!(!older.mascot_always_visible);
-        let persistent: Config = serde_json::from_str(r#"{"mascotAlwaysVisible":true}"#)?;
-        assert!(persistent.mascot_always_visible);
+        assert_eq!(older.mascot_character, MascotCharacter::Santa);
+        assert!(older.mascot_always_visible);
+        let quiet: Config = serde_json::from_str(r#"{"mascotAlwaysVisible":false}"#)?;
+        assert!(!quiet.mascot_always_visible);
         let cat: Config = serde_json::from_str(r#"{"mascotCharacter":"cat"}"#)?;
         assert_eq!(cat.mascot_character, MascotCharacter::Cat);
         let fox: Config = serde_json::from_str(r#"{"mascotCharacter":"fox"}"#)?;
@@ -1213,9 +1362,9 @@ mod tests {
         assert_eq!(mochi.mascot_character, MascotCharacter::Mochi);
         let girl: Config = serde_json::from_str(r#"{"mascotCharacter":"girl"}"#)?;
         assert_eq!(girl.mascot_character, MascotCharacter::Girl);
-        // A mascot added by a newer version falls back to the crab.
+        // A mascot added by a newer version falls back to Santa.
         let newer: Config = serde_json::from_str(r#"{"mascotCharacter":"owl"}"#)?;
-        assert_eq!(newer.mascot_character, MascotCharacter::Crab);
+        assert_eq!(newer.mascot_character, MascotCharacter::Santa);
         assert_eq!(serde_json::to_value(MascotCharacter::Cat)?, "cat");
         Ok(())
     }
@@ -1284,6 +1433,29 @@ mod tests {
         save(&path, &Config::default()).ok();
         fs::write(&path, "esto no es json").ok();
         assert!(matches!(load(&path), Err(ConfigError::Parse { .. })));
+    }
+
+    #[test]
+    fn dock_geometry_preferences_preserve_defaults_and_accept_small_icons()
+    -> Result<(), serde_json::Error> {
+        let old: Config = serde_json::from_str("{}")?;
+        assert_eq!(old.dock_edge_gap, 8);
+        assert!(old.dock_monitor.is_none());
+        let config: Config =
+            serde_json::from_str(r#"{"iconSize":24,"dockEdgeGap":999,"dockMonitor":"device-b"}"#)?;
+        let config = config.sanitized();
+        assert_eq!(config.icon_size, 24);
+        assert_eq!(config.dock_edge_gap, 32);
+        let saved: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+        assert_eq!(saved.dock_monitor.as_deref(), Some("device-b"));
+        assert_eq!((saved.icon_size, saved.dock_edge_gap), (24, 32));
+        let empty = Config {
+            dock_monitor: Some(" \n".into()),
+            ..Config::default()
+        }
+        .sanitized();
+        assert!(empty.dock_monitor.is_none());
+        Ok(())
     }
 
     #[test]

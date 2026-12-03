@@ -105,8 +105,6 @@ impl Fixture {
             spring: None,
             spring_opened_group: false,
             switching: false,
-            start_open: false,
-            start_opened_at: None,
             switch_started: Instant::now(),
             switch_ended: None,
             launched: Instant::now(),
@@ -137,8 +135,6 @@ impl Fixture {
             mascot: None,
             companion: super::super::companion::State::default(),
             weather: super::super::weather::State::default(),
-            status: crate::status_cluster::Cluster::default(),
-            status_press: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -163,6 +159,84 @@ pub(in crate::app) fn queue() -> windows::core::Result<windows::System::Dispatch
             apartmentType: DQTAT_COM_STA,
         })
     }
+}
+
+#[test]
+#[ignore = "Hidden test-owned Dock only; no settings writes, taskbar or work-area changes"]
+fn native_settings_size_preview_applies_every_step_without_starting_other_services() -> Result<()> {
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    let app = &mut fixture.app;
+    // Keep the test scene hidden even though its geometry uses the real DPI.
+    app.fullscreen = true;
+    app.config.menu_bar = false;
+    app.config.mascot = false;
+    app.config.weather = false;
+    app.config.magnification = false;
+    app.config.show_downloads = false;
+    app.config.show_trash = false;
+    app.config.pin_explorer = false;
+    app.config.check_updates = false;
+    app.config.auto_update = false;
+    let started = Instant::now();
+    for size in (24..=96).step_by(4).chain((24..96).step_by(4).rev()) {
+        let next = Config {
+            icon_size: size,
+            ..app.config.clone()
+        };
+        app.apply_saved_config(next)?;
+        let stage = app
+            .stage
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing Dock preview stage"))?;
+        assert_eq!(stage.key.icon_size, size);
+        assert!((stage.icon - size as f32 * stage.scale).abs() < 0.01);
+        assert!(app.menubar.is_none() && app.edge_watch.is_none());
+        assert!(app.appbar.is_none() && app.app_badges.is_none());
+    }
+    eprintln!("37 native size previews: {:?}", started.elapsed());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Own hidden windows and edge observer only; no taskbar, focus or settings changes"]
+fn native_fixed_display_is_retained_in_all_hiding_modes_and_rejects_other_edges() -> Result<()> {
+    use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetForegroundWindow};
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    let app = &mut fixture.app;
+    let foreground = unsafe { GetForegroundWindow() };
+    let primary = RECT {
+        left: -33000,
+        top: -33000,
+        right: -30000,
+        bottom: -30000,
+    };
+    let chosen = RECT {
+        left: -30000,
+        right: -27000,
+        ..primary
+    };
+    app.config.menu_bar = false;
+    app.config.dock_monitor = Some("chosen-monitor".into());
+    for (automatic, intelligent) in [(false, false), (true, false), (false, true)] {
+        app.config.auto_hide = automatic;
+        app.config.smart_hide = intelligent;
+        app.dock_display = Some(chosen);
+        app.configure_edge_watcher(vec![primary, chosen]);
+        assert_eq!(app.dock_display, Some(chosen));
+        app.reveal_dock(
+            POINT {
+                x: primary.left + 100,
+                y: primary.bottom - 1,
+            },
+            primary,
+        )?;
+        assert_eq!(app.dock_display, Some(chosen));
+        assert_eq!(app.edge_watch.is_some(), automatic || intelligent);
+    }
+    assert_eq!(unsafe { GetForegroundWindow() }, foreground);
+    Ok(())
 }
 
 #[test]
@@ -394,6 +468,7 @@ fn native_weather_hover_keeps_the_dock_open_and_disabling_releases_it() -> Resul
         scale: 1.0,
         revision: 0,
         language: muelle_config::Language::En,
+        temperature_unit: Default::default(),
     };
     let make_card = |gfx: &Gfx| {
         Card::new(
@@ -498,6 +573,7 @@ fn native_forecast_popup_holds_autohide_ignores_foreign_events_and_closes() -> R
             glass: false,
         },
         language: muelle_config::Language::Es,
+        temperature_unit: Default::default(),
         revision: 0,
         hour: 0,
         has_data: false,

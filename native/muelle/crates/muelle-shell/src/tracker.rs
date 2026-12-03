@@ -505,11 +505,7 @@ pub fn foreground_is_fullscreen(screen: RECT) -> bool {
     // SAFETY: Read-only queries on the foreground window.
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid()
-            || is_desktop(hwnd)
-            || is_task_switcher(hwnd)
-            || is_start_menu(hwnd)
-        {
+        if hwnd.is_invalid() || is_desktop(hwnd) || is_task_switcher(hwnd) {
             return false;
         }
         // A window that is not on screen covers nothing. Right after signing
@@ -524,8 +520,33 @@ pub fn foreground_is_fullscreen(screen: RECT) -> bool {
         if pid == GetCurrentProcessId() {
             return false;
         }
+        // The same hosts also keep a screen-sized surface on screen while
+        // Explorer is still starting, before the shell cloaks it: the dock
+        // hid for 12 s after sign-in behind an empty CoreWindow. They are
+        // never an app the user plays or watches full screen.
+        if process_image(pid).is_some_and(|image| is_shell_overlay_host(&image)) {
+            return false;
+        }
         fullscreen_owner_chain(hwnd, screen)
     }
+}
+
+/// Windows' own overlay hosts: input panels, Start, Search, the shell's
+/// flyouts. Not the lock screen, which really covers the desktop.
+fn is_shell_overlay_host(image: &str) -> bool {
+    const HOSTS: [&str; 5] = [
+        "TextInputHost.exe",
+        "ShellExperienceHost.exe",
+        "StartMenuExperienceHost.exe",
+        "SearchHost.exe",
+        "ShellHost.exe",
+    ];
+    let name = image.rsplit(['\\', '/']).next().unwrap_or(image);
+    // Only Windows' copies: an app cannot borrow the name from elsewhere.
+    let system = image
+        .get(..11)
+        .is_some_and(|root| root.eq_ignore_ascii_case(r"C:\Windows\"));
+    system && HOSTS.iter().any(|host| name.eq_ignore_ascii_case(host))
 }
 
 fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {
@@ -846,106 +867,20 @@ pub fn is_program(path: &str) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case(".exe"))
 }
 
-fn window_process_image(hwnd: HWND) -> Option<String> {
-    let mut pid = 0u32;
-    // SAFETY: Read-only process id of a live window; 0 is ignored.
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    }
-    (pid != 0).then(|| process_image(pid)).flatten()
-}
-
-fn is_start_host_exe(path: &str) -> bool {
-    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
-    name.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
-        || name.eq_ignore_ascii_case("SearchHost.exe")
-        || name.eq_ignore_ascii_case("ShellExperienceHost.exe")
-}
-
-fn is_start_aumid(aumid: &str) -> bool {
-    let lower = aumid.to_ascii_lowercase();
-    lower.contains("startmenuexperiencehost")
-        || lower.contains("searchapp")
-        || lower.contains("searchhost")
-        || lower.contains("shellexperiencehost")
-}
-
-fn is_visible_start(hwnd: HWND) -> bool {
-    // SAFETY: Read-only visibility of a live window handle.
-    unsafe { IsWindowVisible(hwnd).as_bool() && !is_cloaked(hwnd) }
-}
-
-/// Start, Search, or the Windows 10 launcher: a screen-sized shell host
-/// that is not a full-screen app and should not hide the dock.
-///
-/// Win11 Start often lives in a `Windows.UI.Core.CoreWindow` owned by
-/// StartMenuExperienceHost, or is identified only by its AppUserModelID.
-/// Matching the process or AUMID is more reliable than the class name.
-#[must_use]
-pub fn is_start_menu(hwnd: HWND) -> bool {
-    if hwnd.is_invalid() {
-        return false;
-    }
-    let class = class_name(hwnd);
-    if class == "ImmersiveLauncher" {
-        return true;
-    }
-    window_process_image(hwnd).is_some_and(|path| is_start_host_exe(&path))
-        || window_aumid(hwnd).is_some_and(|id| is_start_aumid(&id))
-}
-
-/// A visible, uncloaked Start/Search host, if one is on screen.
-/// Win11 Start often uncloaks without becoming `GetForegroundWindow`.
-#[must_use]
-pub fn start_menu_window() -> Option<HWND> {
-    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
-        // SAFETY: `found` points to the HWND passed by `start_menu_window`.
-        unsafe {
-            if is_start_menu(hwnd) && is_visible_start(hwnd) {
-                *(found.0 as *mut HWND) = hwnd;
-                return false.into();
-            }
-        }
-        true.into()
-    }
-    let mut found = HWND(std::ptr::null_mut());
-    // SAFETY: The HWND pointer remains valid until EnumWindows returns.
-    unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&raw mut found as isize));
-    }
-    (!found.is_invalid()).then_some(found)
-}
-
-/// Left or right Windows key is held. Used to reveal an auto-hidden dock
-/// the moment Win is pressed, before Start's host window exists.
-#[must_use]
-pub fn win_key_down() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
-    // SAFETY: Read-only keyboard state.
-    unsafe {
-        GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
-            || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
-    }
-}
-
-/// Start or Search is actually on screen: either it is the foreground window
-/// or a Start host window is visible and uncloaked.
-#[must_use]
-pub fn start_menu_open() -> bool {
-    // SAFETY: Read-only queries on the foreground window.
-    unsafe {
-        let front = GetForegroundWindow();
-        if is_start_menu(front) && is_visible_start(front) {
-            return true;
-        }
-    }
-    start_menu_window().is_some()
-}
-
-/// The class of the window in front, to tell in the log what was there.
+/// The class and program of the window in front, to tell in the log what
+/// was there.
 pub fn foreground_class() -> String {
-    // SAFETY: Reads the foreground window handle.
-    class_name(unsafe { GetForegroundWindow() })
+    // SAFETY: Reads the foreground window handle and its process id.
+    let (hwnd, pid) = unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        (hwnd, pid)
+    };
+    let program = process_image(pid)
+        .and_then(|image| image.rsplit(['\\', '/']).next().map(str::to_owned))
+        .unwrap_or_default();
+    format!("{} {program}", class_name(hwnd)).trim().to_owned()
 }
 
 fn class_name(hwnd: HWND) -> String {
@@ -987,19 +922,6 @@ mod browser_identity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn start_host_exes_are_the_windows_shell_hosts() {
-        assert!(is_start_host_exe(
-            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
-        ));
-        assert!(is_start_host_exe(r"C:\Windows\SystemApps\SearchHost.exe"));
-        assert!(is_start_host_exe(
-            r"C:\Windows\SystemApps\ShellExperienceHost.exe"
-        ));
-        assert!(!is_start_host_exe(r"C:\Windows\explorer.exe"));
-        assert!(!is_start_host_exe(r"C:\Program Files\App\app.exe"));
-    }
 
     #[test]
     fn a_running_program_is_found_by_its_full_path() -> std::io::Result<()> {
@@ -1403,6 +1325,28 @@ mod tests {
         assert!(!is_program(".exe"));
         // A name ending inside a multi-byte character is no program, never a panic.
         assert!(!is_program(r"C:\app\x€ab"));
+    }
+
+    #[test]
+    fn windows_overlay_hosts_never_count_as_full_screen_apps() {
+        for host in [
+            r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TextInputHost.exe",
+            r"c:\windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe",
+            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe",
+            r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+        ] {
+            assert!(is_shell_overlay_host(host), "{host}");
+        }
+        // The lock screen does cover the desktop; and a game or player named
+        // like a host, outside Windows, stays a full-screen app.
+        assert!(!is_shell_overlay_host(
+            r"C:\Windows\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\LockApp.exe"
+        ));
+        assert!(!is_shell_overlay_host(r"D:\Games\SearchHost.exe"));
+        assert!(!is_shell_overlay_host(
+            r"C:\Program Files\Player\player.exe"
+        ));
+        assert!(!is_shell_overlay_host("€"));
     }
 
     #[test]

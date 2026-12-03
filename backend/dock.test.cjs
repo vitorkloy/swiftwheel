@@ -11,24 +11,49 @@ const prefs = require("./prefs.cjs");
 const root = path.join(__dirname, "..");
 
 describe("dock-lib", () => {
-  it("defaults: desligada, auto-hide, sem magnificação, embaixo, ícone 40", () => {
+  it("defaults: desligada, smart hide, magnificação, embaixo, ícone 48", () => {
     const cfg = lib.normalizeDockSettings(undefined);
     assert.equal(cfg.enabled, false);
-    assert.equal(cfg.autoHide, true);
-    assert.equal(cfg.autoHideDelayMs, 150);
-    assert.equal(cfg.magnification, false);
-    assert.equal(cfg.iconSize, 40);
+    assert.equal(cfg.autoHide, false);
+    assert.equal(cfg.autoHideDelayMs, 80);
+    assert.equal(cfg.magnification, true);
+    assert.equal(cfg.iconSize, 48);
     assert.equal(cfg.position, "bottom");
-    assert.equal(cfg.menuBar, false);
-    assert.equal(cfg.menuBarMusic, false);
+    assert.equal(cfg.menuBar, true);
+    assert.equal(cfg.menuBarMusic, true);
     assert.equal(cfg.menuBarIslandStyle, "notch");
     assert.equal(cfg.menuBarAutoHide, false);
-    assert.equal(cfg.menuBarAllDisplays, false);
+    assert.equal(cfg.menuBarAllDisplays, true);
     assert.equal(cfg.menuBarNotifications, false);
     assert.equal(lib.normalizeDockSettings({ position: "left" }).position, "bottom");
     assert.equal(lib.normalizeDockSettings({ position: "right" }).position, "bottom");
     assert.deepEqual(cfg.pins, []);
     assert.equal(cfg.pinsSeeded, false);
+  });
+
+  it("preset antigo 40 px / auto-hide sobe para o default do Muelle", () => {
+    const cfg = lib.normalizeDockSettings({
+      enabled: true,
+      iconSize: 40,
+      magnification: false,
+      autoHide: true,
+      autoHideDelayMs: 150,
+      pins: [{ command: "notepad" }],
+    });
+    assert.equal(cfg.iconSize, 48);
+    assert.equal(cfg.magnification, true);
+    assert.equal(cfg.autoHide, false);
+    assert.equal(cfg.autoHideDelayMs, 80);
+    assert.equal(cfg.pins[0].command, "notepad");
+    const custom = lib.normalizeDockSettings({
+      iconSize: 64,
+      magnification: false,
+      autoHide: true,
+      autoHideDelayMs: 150,
+    });
+    assert.equal(custom.iconSize, 64);
+    assert.equal(custom.autoHide, true);
+    assert.equal(custom.magnification, false);
   });
 
   it("menuBar nativa liga sempre no JSON do Muelle, sem estilo de ilha estreita", () => {
@@ -63,7 +88,7 @@ describe("dock-lib", () => {
 });
 
 describe("muelle config mapping", () => {
-  it("mapeia tamanho, auto-hide e magnificação; sempre embaixo; extras desligados", () => {
+  it("mapeia tamanho, auto-hide e magnificação; sempre embaixo; IA desligada", () => {
     const mapped = lib.muelleConfigFromDock({
       enabled: true,
       iconSize: 56,
@@ -78,18 +103,33 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.autoHide, true);
     assert.equal(mapped.smartHide, false);
     assert.equal(mapped.dockPosition, "bottom");
-    assert.equal(mapped.dockDensity, "compact");
+    assert.equal(mapped.dockDensity, "normal");
+    assert.equal(mapped.dockEdgeGap, 8);
     assert.equal(mapped.dockAutoHideSpeed, "normal");
     assert.equal(mapped.menuBar, true);
     assert.equal(mapped.menuBarMusic, true);
     assert.equal(mapped.menuBarIslandStyle, "notch");
-    assert.equal(mapped.mascot, false);
+    assert.equal(mapped.menuBarAllDisplays, true);
+    assert.equal(mapped.mascot, true);
+    assert.equal(mapped.mascotCharacter, "santa");
+    assert.equal(mapped.mascotAlwaysVisible, true);
+    assert.equal(mapped.weather, true);
+    assert.equal(mapped.accessoryBattery, false);
     assert.equal(mapped.aiUsage, false);
-    assert.equal(mapped.weather, false);
-    assert.equal(mapped.checkUpdates, false);
-    assert.equal(mapped.autoUpdate, false);
+    assert.equal(mapped.checkUpdates, true);
+    assert.equal(mapped.autoUpdate, true);
     assert.equal(mapped.language, "pt");
     assert.equal(mapped.pinned, undefined);
+  });
+
+  it("sem auto-hide clássico grava smart hide e velocidade fast, como o Muelle", () => {
+    const mapped = lib.muelleConfigFromDock({ autoHide: false, autoHideDelayMs: 400 });
+    assert.equal(mapped.autoHide, false);
+    assert.equal(mapped.smartHide, true);
+    assert.equal(mapped.dockAutoHideSpeed, "fast");
+    assert.equal(mapped.iconSize, 48);
+    assert.equal(mapped.magnifiedSize, 77);
+    assert.equal(mapped.aiUsage, false);
   });
 
   it("delay curto → fast, longo → smooth", () => {
@@ -120,12 +160,15 @@ describe("muelle config mapping", () => {
       menuBarClockTarget: "C:\\\\Apps\\\\Calendar.lnk",
       pinned: ["old"],
     }, mapped);
-    assert.equal(merged.mascot, false);
+    assert.equal(merged.mascot, true);
     assert.equal(merged.menuBar, true);
     assert.equal(merged.menuBarMusic, true);
     assert.equal(merged.menuBarIslandStyle, "notch");
+    assert.equal(merged.menuBarAllDisplays, true);
+    assert.equal(merged.weather, true);
+    assert.equal(merged.accessoryBattery, false);
     assert.equal(merged.aiUsage, false);
-    assert.equal(merged.menuBarClockTarget, undefined);
+    assert.equal(merged.menuBarClockTarget, "C:\\\\Apps\\\\Calendar.lnk");
     assert.equal(merged.apiToken, undefined);
     assert.equal(merged.sessionCookie, undefined);
     assert.deepEqual(merged.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
@@ -142,11 +185,14 @@ describe("muelle config mapping", () => {
     const json = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.equal(json.iconSize, 48);
     assert.equal(json.autoHide, false);
+    assert.equal(json.smartHide, true);
     assert.equal(json.dockPosition, "bottom");
-    assert.equal(json.dockDensity, "compact");
+    assert.equal(json.dockDensity, "normal");
     assert.equal(json.menuBar, true);
     assert.equal(json.menuBarMusic, true);
     assert.equal(json.menuBarIslandStyle, "notch");
+    assert.equal(json.mascot, true);
+    assert.equal(json.weather, true);
     assert.equal(json.aiUsage, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
@@ -155,7 +201,7 @@ describe("muelle config mapping", () => {
     assert.equal(islandJson.menuBar, true);
     assert.equal(islandJson.menuBarMusic, true);
     assert.equal(islandJson.menuBarIslandStyle, "notch");
-    assert.equal(islandJson.menuBarAllDisplays, false);
+    assert.equal(islandJson.menuBarAllDisplays, true);
     assert.equal(islandJson.aiUsage, false);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -243,6 +289,7 @@ describe("muelle vendorizado", () => {
     assert.doesNotMatch(cargo, /apps\/settings/);
     assert.doesNotMatch(cargo, /spikes/);
     assert.match(cargo, /license = "MIT"/);
+    assert.match(cargo, /version = "0.1.29"/);
     const lock = fs.readFileSync(path.join(root, "native", "muelle", "Cargo.lock"), "utf8");
     assert.doesNotMatch(lock, /name = "muelle-settings"/);
     assert.doesNotMatch(lock, /name = "spikes"/);
@@ -253,6 +300,8 @@ describe("muelle vendorizado", () => {
     assert.match(mainRs, /--quit/);
     assert.match(mainRs, /--reload/);
     assert.match(mainRs, /--guard/);
+    assert.match(mainRs, /el panel de uso de IA está desactivado en esta copia/);
+    assert.doesNotMatch(mainRs, /\["--usage-worker"\] => usage::worker_main\(\)/);
     assert.match(configRs, /MUELLE_CONFIG_DIR/);
     assert.doesNotMatch(mainRs, /SHAppBarMessage/);
   });
@@ -266,6 +315,7 @@ describe("muelle vendorizado", () => {
     assert.match(dockMain, /timeout-visible/);
     assert.match(dockMain, /MUELLE_CONFIG_DIR|muelleEnv/);
     assert.match(dockMain, /--reload/);
+    assert.doesNotMatch(dockMain, /--usage-worker/);
     assert.match(dockMain, /Sem janela Electron/);
     assert.match(installer, /muelle\.exe/);
     assert.doesNotMatch(dockMain, /vor-dock/);
@@ -276,44 +326,22 @@ describe("muelle vendorizado", () => {
     assert.equal(fs.existsSync(path.join(root, "scripts", "build-dock-helper.cjs")), false);
     assert.equal(fs.existsSync(path.join(root, "dock.html")), false);
     assert.equal(fs.existsSync(path.join(root, "src", "dock", "DockApp.tsx")), false);
-    assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs")), true);
-    const tracker = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "tracker.rs"), "utf8");
-    const events = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "events.rs"), "utf8");
-    const activation = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "activation.rs"), "utf8");
-    const cluster = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs"), "utf8");
-    assert.match(tracker, /fn start_menu_window/);
-    assert.match(tracker, /fn win_key_down/);
-    assert.match(events, /EVENT_OBJECT_UNCLOAKED/);
-    assert.match(events, /start_menu_opened/);
-    assert.match(events, /HSHELL_TASKMAN/);
-    assert.match(activation, /START_GRACE/);
-    assert.match(cluster, /glyph_or_text/);
-    assert.match(cluster, /forget_tree/);
-    assert.match(cluster, /0x8000_0013/);
-    assert.match(cluster, /fn click_action/);
-    assert.match(cluster, /overflow_anchor/);
-    const drag = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "drag.rs"), "utf8");
-    assert.match(drag, /status_press\.take\(\)/);
-    assert.match(drag, /click_action\(action\)/);
-    assert.doesNotMatch(drag, /status\.click\(point\)/);
-    const launcher = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "launcher.rs"), "utf8");
-    const overflow = fs.readFileSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "overflow.rs"), "utf8");
-    assert.match(overflow, /request_native_overflow/);
-    assert.match(overflow, /IUIAutomation/);
-    assert.match(overflow, /NotifyIconOverflowButton/);
-    assert.match(overflow, /Mostrar ícones ocultos/);
-    assert.match(overflow, /is_overflow_target/);
-    assert.match(overflow, /Quick settings/);
-    assert.doesNotMatch(overflow, /VK_LWIN,\s*VK_A/);
-    assert.doesNotMatch(launcher, /tap\(\&\[VK_SPACE\]\)/);
-    assert.doesNotMatch(launcher, /tap\(\&\[VK_LWIN, VK_B\]\)/);
-    assert.match(launcher, /overflow::request_native_overflow/);
+    assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "status_cluster.rs")), false);
+    assert.equal(fs.existsSync(path.join(root, "native", "muelle", "crates", "muelle-shell", "src", "overflow.rs")), false);
+    assert.equal(fs.existsSync(path.join(root, "native", "muelle", "apps", "dock", "src", "tray.rs")), true);
+    const electron = fs.readFileSync(path.join(root, "backend", "electron-main.js"), "utf8");
+    assert.doesNotMatch(electron, /--usage-worker/);
+    assert.doesNotMatch(dockMain, /read_credentials/);
     const menubar = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "menubar.rs"), "utf8");
-    assert.match(menubar, /Action::HiddenIcons/);
-    assert.match(menubar, /toggle_hidden_icons/);
-    assert.match(menubar, /Theme::for_bar/);
     assert.doesNotMatch(menubar, /fn compact_island_span/);
     assert.doesNotMatch(menubar, /ISLAND_REST_FRACTION/);
+    assert.match(configRs, /ai_usage: true/);
+    assert.match(configRs, /weather: true/);
+    assert.match(configRs, /mascot_always_visible: true/);
+    assert.match(configRs, /accessory_battery: false/);
+    assert.match(configRs, /MascotCharacter::Santa/);
+    const prefsRs = fs.readFileSync(path.join(root, "native", "muelle", "apps", "dock", "src", "app", "preferences.rs"), "utf8");
+    assert.match(prefsRs, /set_usage_enabled\(&self\.gfx, self\.config\.ai_usage\)/);
   });
 
   it("Definições mapeiam o que o Muelle entende e não expõem lift/monitor", () => {
@@ -331,9 +359,10 @@ describe("muelle vendorizado", () => {
     assert.doesNotMatch(settings, /aiUsage/);
     assert.match(settings, /Muelle/);
     assert.match(settings, /Ocultar automaticamente/);
-    assert.match(settings, /O Iniciar e a Pesquisa/);
     assert.match(settings, /barra de menu nativa/);
-    assert.match(settings, /Mascote, tempo e uso de IA/);
+    assert.match(settings, /uso de IA fica desligado/);
+    assert.doesNotMatch(settings, /O Iniciar e a Pesquisa/);
+    assert.doesNotMatch(settings, /Mascote, tempo e uso de IA/);
   });
 
   it("CI Windows instala Rust e o build empacota muelle.exe", () => {

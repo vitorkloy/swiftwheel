@@ -34,18 +34,18 @@ export const DEFAULT_PREVIEW: PreviewSettings = {
 
 export const DEFAULT_DOCK: DockSettings = {
   enabled: false,
-  iconSize: 40,
+  iconSize: 48,
   liftPx: 6,
-  magnification: false,
-  autoHide: true,
-  autoHideDelayMs: 150,
+  magnification: true,
+  autoHide: false,
+  autoHideDelayMs: 80,
   position: "bottom",
   monitor: "follow-mouse",
-  menuBar: false,
-  menuBarMusic: false,
+  menuBar: true,
+  menuBarMusic: true,
   menuBarIslandStyle: "notch",
   menuBarAutoHide: false,
-  menuBarAllDisplays: false,
+  menuBarAllDisplays: true,
   menuBarNotifications: false,
   pins: [],
   pinsSeeded: false,
@@ -378,6 +378,26 @@ function repairScreenshotShortcuts(screenshot: ScreenshotSettings): ScreenshotSe
   };
 }
 
+/**
+ * O preset antigo da dock (40 px, sem magnificação, auto-hide clássico a 150 ms)
+ * era uma divergência nossa. Volta ao default do Muelle: 48 px, magnificação e
+ * ocultação inteligente.
+ */
+function upgradeLegacyDock(dock: DockSettings): DockSettings {
+  const legacy = dock.iconSize === 40
+    && dock.magnification !== true
+    && dock.autoHide !== false
+    && dock.autoHideDelayMs === 150;
+  if (!legacy) return dock;
+  return {
+    ...dock,
+    iconSize: DEFAULT_DOCK.iconSize,
+    magnification: true,
+    autoHide: false,
+    autoHideDelayMs: DEFAULT_DOCK.autoHideDelayMs,
+  };
+}
+
 /** Completa módulos/notificações/sons e alinha captura/prévia/dock com o interruptor do módulo. */
 export function withModulePrefs(config: UIConfig): UIConfig {
   const modules = {
@@ -396,7 +416,14 @@ export function withModulePrefs(config: UIConfig): UIConfig {
     sounds: { ...DEFAULT_SOUNDS, ...(config.sounds ?? {}) },
     screenshot: { ...DEFAULT_SCREENSHOT, ...(config.screenshot ?? {}), enabled: modules.capture },
     preview: { ...DEFAULT_PREVIEW, ...(config.preview ?? {}), enabled: modules.preview },
-    dock: { ...DEFAULT_DOCK, ...(config.dock ?? {}), enabled: modules.dock },
+    dock: upgradeLegacyDock({
+      ...DEFAULT_DOCK,
+      ...(config.dock ?? {}),
+      enabled: modules.dock,
+      menuBar: true,
+      menuBarMusic: true,
+      menuBarAllDisplays: true,
+    }),
   };
 }
 

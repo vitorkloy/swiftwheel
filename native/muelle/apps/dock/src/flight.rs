@@ -616,17 +616,6 @@ fn clip_at_slot(gfx: &Gfx, root: &ContainerVisual, genie: &Genie, turn: Turn) ->
     Ok(())
 }
 
-/// Overlay that covers both the window and the dock, so a minimize on one
-/// monitor can still fly into a dock on another.
-fn overlay_screen(a: RECT, b: RECT) -> RECT {
-    RECT {
-        left: a.left.min(b.left),
-        top: a.top.min(b.top),
-        right: a.right.max(b.right),
-        bottom: a.bottom.max(b.bottom),
-    }
-}
-
 fn local(rect: RECT, screen: RECT) -> Edges {
     Edges {
         left: (rect.left - screen.left) as f32,
@@ -654,7 +643,6 @@ impl Flight {
         seconds: f32,
         edge: DockEdge,
     ) -> Option<Self> {
-        let screen = overlay_screen(from, screen);
         let turn = Turn::new(edge, screen);
         // A timed-out GDI call cannot be cancelled safely. Keep at most one
         // outstanding copy, including a worker whose overlay was abandoned.
@@ -794,7 +782,6 @@ impl Flight {
             edge,
             behind,
         } = placement;
-        let screen = overlay_screen(snapshot.window, overlay_screen(slot, screen));
         // A copy turned for another edge (the dock moved meanwhile) would
         // fly sideways: the window just comes back.
         let source = intersect(snapshot.window, screen);
