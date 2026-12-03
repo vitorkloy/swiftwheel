@@ -34,7 +34,13 @@ describe("prefs", () => {
     assert.equal(modules.preview, false);
     assert.equal(modules.radial, true);
     assert.equal(modules.shiftdrop, true);
-    assert.equal(modules.dock, false);
+    assert.equal(Object.prototype.hasOwnProperty.call(modules, "dock"), false);
+  });
+
+  it("descarta a chave dock de um config antigo", () => {
+    const modules = prefs.normalizeModules({ dock: true, radial: false });
+    assert.equal(modules.radial, false);
+    assert.equal(Object.prototype.hasOwnProperty.call(modules, "dock"), false);
   });
 
   it("moduleOn trata ausência como ligado", () => {
