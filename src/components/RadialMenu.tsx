@@ -6,26 +6,11 @@ import { SmartIcon } from './SmartIcon';
 import { RovylLogo } from './RovylLogo';
 import { FilePetalWheel, filePetalDeadZonePx, filePetalIndexAt, filePetalVisualRadiusPx } from './FilePetalWheel';
 import { getTranslation } from '../translations';
-import { RadialHud } from './RadialHud';
 import {
   getRootRadialApps,
   isWorkspacePickItem,
   parseWorkspacePickIndex,
 } from '../utils/workspaceRadial';
-
-// PERF FIX #3: Module-level weather cache — persists across menu open/close cycles
-// Prevents a new HTTP fetch on every menu open; refreshes only after 10 minutes or location change
-const weatherCache: { data: { temp: number; condition: string } | null; lastFetch: number; location: string } = {
-  data: null, lastFetch: 0, location: ''
-};
-const WEATHER_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-/** Subconjunto da API Battery — evita `BatteryManager` quando o TS/DOM local não o expõe. */
-type ZenithBattery = {
-  level: number;
-  addEventListener(type: 'levelchange', listener: () => void): void;
-  removeEventListener(type: 'levelchange', listener: () => void): void;
-};
 
 // Helper to extract a normalized path from a command string for deduplication
 const normalizePathForDedup = (item: any): string => {
@@ -1409,78 +1394,6 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
     };
   }, [isOpen, triggerSource, onWorkspaceSwitch]);
 
-  const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
-  const [weather, setWeather] = useState<{ temp: number; condition: string } | null>(null);
-
-  // Battery & Weather Logic
-  useEffect(() => {
-    if (!isOpen) return;
-
-    let cancelled = false;
-    const weatherAbort = new AbortController();
-    let batteryObj: ZenithBattery | null = null;
-    const onBatteryLevel = () => {
-      if (cancelled || !batteryObj) return;
-      setBatteryLevel(Math.round(batteryObj.level * 100));
-    };
-
-    const nav = navigator as Navigator & { getBattery?: () => Promise<ZenithBattery> };
-    if (config.showBattery && typeof nav.getBattery === 'function') {
-      void nav.getBattery().then((battery) => {
-        if (cancelled) return;
-        batteryObj = battery;
-        setBatteryLevel(Math.round(battery.level * 100));
-        battery.addEventListener('levelchange', onBatteryLevel);
-      });
-    }
-
-    // Real Weather Logic (wttr.in) with 10-minute cache
-    if (config.showWeather) {
-      const loc = config.weatherLocation || '';
-      const now = Date.now();
-      const cacheValid = weatherCache.data &&
-        weatherCache.location === loc &&
-        (now - weatherCache.lastFetch) < WEATHER_TTL_MS;
-
-      if (cacheValid) {
-        setWeather(weatherCache.data);
-      } else {
-        const fetchWeather = async () => {
-          try {
-            const response = await fetch(`https://wttr.in/${encodeURIComponent(loc)}?format=j1`, {
-              signal: weatherAbort.signal,
-            });
-            if (!response.ok) throw new Error('Weather fetch failed');
-            const data = await response.json();
-            const current = data.current_condition[0];
-            const result = { temp: parseInt(current.temp_C), condition: current.weatherDesc[0].value };
-            weatherCache.data = result;
-            weatherCache.lastFetch = Date.now();
-            weatherCache.location = loc;
-            if (!cancelled) setWeather(result);
-          } catch (err) {
-            if (weatherAbort.signal.aborted) return;
-            console.error("Failed to fetch weather:", err);
-            if (!cancelled && !weatherCache.data) setWeather({ temp: 0, condition: '---' });
-          }
-        };
-        fetchWeather();
-      }
-    }
-
-    return () => {
-      cancelled = true;
-      weatherAbort.abort();
-      if (batteryObj) {
-        try {
-          batteryObj.removeEventListener('levelchange', onBatteryLevel);
-        } catch {
-          /* ignore */
-        }
-      }
-    };
-  }, [isOpen, config.showBattery, config.showWeather, config.weatherLocation]);
-
   const handleAppClick = React.useCallback((app: AppItem) => {
     const cfg = configRef.current;
     if (isWorkspacePickItem(app)) {
@@ -1618,15 +1531,6 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
               ['--zn-dur-op' as string]: isOpen ? '150ms' : '100ms',
               willChange: 'opacity',
             }}
-          />
-          )}
-
-          {!fileMode && (
-          <RadialHud
-            isOpen={isOpen && bloom}
-            config={config}
-            batteryLevel={batteryLevel}
-            weather={weather}
           />
           )}
 

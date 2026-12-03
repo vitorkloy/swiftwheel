@@ -37,6 +37,34 @@ describe("prefs", () => {
     assert.equal(Object.prototype.hasOwnProperty.call(modules, "dock"), false);
   });
 
+  it("o módulo explícito ganha do enabled legado", () => {
+    const modules = prefs.normalizeModules(
+      { capture: true, preview: false },
+      { enabled: false },
+      { enabled: true },
+    );
+    assert.equal(modules.capture, true);
+    assert.equal(modules.preview, false);
+  });
+
+  it("showToasts desligado migra para as chaves de notificação", () => {
+    const off = prefs.absorbLegacyCaptureToasts(
+      { captureCopied: true, captureSaved: true, fileConverted: true },
+      { showToasts: false },
+    );
+    assert.equal(off.captureCopied, false);
+    assert.equal(off.captureSaved, false);
+    assert.equal(off.fileConverted, true);
+    const on = prefs.absorbLegacyCaptureToasts(
+      { captureCopied: false, captureSaved: true },
+      { showToasts: true },
+    );
+    assert.equal(on.captureCopied, false);
+    assert.equal(on.captureSaved, true);
+    const absent = prefs.absorbLegacyCaptureToasts({ captureCopied: true }, {});
+    assert.equal(absent.captureCopied, true);
+  });
+
   it("descarta a chave dock de um config antigo", () => {
     const modules = prefs.normalizeModules({ dock: true, radial: false });
     assert.equal(modules.radial, false);
