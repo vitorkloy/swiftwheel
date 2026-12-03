@@ -141,13 +141,24 @@ impl App {
             }
         }
     }
+    /// The weather card on the menu bar, left of the clock cluster. None
+    /// while the bar is hidden: the dock then keeps its own tail.
+    pub(super) fn menu_bar_weather_placement(&self) -> Option<crate::weather::Placement> {
+        let bounds = self.menubar.as_ref()?.weather_slot()?;
+        Some(crate::weather::Placement {
+            bounds,
+            compact: false,
+        })
+    }
+
     fn weather_visible(&self) -> bool {
+        let on_bar = self.menu_bar_weather_placement().is_some();
         self.config.weather
             && !self.weather.locked
             && !self.weather.sleeping
             && !self.fullscreen
             && self.moving_since.is_none()
-            && self.slide.value < 1.0
+            && (on_bar || self.slide.value < 1.0)
     }
     fn weather_demand(&self) -> Demand {
         Demand {
@@ -164,6 +175,20 @@ impl App {
             online: self.weather.online,
             energy_saver: self.power_seen.is_some_and(|(_, saver)| saver),
         }
+    }
+
+    /// The dock reserves a weather tail only while the bar has no slot.
+    /// A later bar layout has to drop or restore that tail.
+    pub(super) fn realign_weather_dock(&mut self) -> Result<()> {
+        let on_dock = self
+            .stage
+            .as_ref()
+            .is_some_and(|stage| stage.key.weather_on_dock);
+        let slot = self.menu_bar_weather_placement().is_some();
+        if on_dock == slot {
+            self.refresh_dock()?;
+        }
+        Ok(())
     }
 
     pub(super) fn sync_weather(&mut self) {
@@ -207,6 +232,7 @@ impl App {
                 self.weather.network_retry = None;
             }
         }
+        let bar_place = self.menu_bar_weather_placement();
         if !self.weather_visible() || self.stage.is_none() {
             self.suspend_weather_view();
             return;
@@ -215,7 +241,7 @@ impl App {
             self.suspend_weather_view();
             return;
         };
-        let Some(placement) = stage.weather_place else {
+        let Some(placement) = bar_place.or(stage.weather_place) else {
             self.suspend_weather_view();
             return;
         };
@@ -355,6 +381,11 @@ impl App {
             due = Some(due.map_or(deadline, |d| d.min(deadline)));
         } else {
             self.weather.popup_hour = None;
+        }
+        if let Some(card) = &self.weather.card {
+            // The menu bar raises itself whenever it redraws. Keep the card
+            // above that window.
+            card.raise();
         }
         self.arm_weather(due);
         self.sync_weather_popup();

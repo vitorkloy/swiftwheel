@@ -23,8 +23,8 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
-    SWITCHER_TIMER, SwitcherFollow,
+    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_GRACE, START_TIMER, SWITCHER_APPEAR,
+    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -308,6 +308,59 @@ impl App {
             eprintln!("muelle: Alt+Tab: {error:#}");
         }
         Ok(())
+    }
+
+    /// Start or Search came to the front, or the user pressed Win
+    /// (`HSHELL_TASKMAN`): keep an auto-hidden dock visible and reserve its
+    /// strip so the flyout sits above it.
+    ///
+    /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
+    /// uncloaks the host first. `check_start_menu` waits `START_GRACE` so a
+    /// false-negative detector does not hide the dock the same frame.
+    pub(super) fn start_menu_opened(&mut self) -> Result<()> {
+        self.start_opened_at = Some(Instant::now());
+        if self.start_open {
+            return self.raise_over_shell();
+        }
+        self.start_open = true;
+        self.close_preview();
+        self.close_group_view();
+        // SAFETY: Timers on our own window.
+        unsafe {
+            SetTimer(Some(self.input), START_TIMER, SWITCHER_POLL_MS, None);
+            let _ = KillTimer(Some(self.input), HIDE_TIMER);
+        }
+        if !self.fullscreen {
+            self.slide.target = 0.0;
+            self.last_frame = Instant::now();
+        }
+        self.reserve_work_area()?;
+        self.render()
+    }
+
+    pub(super) fn check_start_menu(&mut self) -> Result<()> {
+        if tracker::start_menu_open() || tracker::win_key_down() {
+            self.start_opened_at = Some(Instant::now());
+            return self.raise_over_shell();
+        }
+        if self
+            .start_opened_at
+            .is_some_and(|since| since.elapsed() < START_GRACE)
+        {
+            return Ok(());
+        }
+        self.start_open = false;
+        self.start_opened_at = None;
+        // SAFETY: Our own timer.
+        unsafe {
+            let _ = KillTimer(Some(self.input), START_TIMER);
+        }
+        self.reserve_work_area()?;
+        self.hide_if_unused()
+    }
+
+    pub(super) fn raise_over_shell(&mut self) -> Result<()> {
+        self.place_windows()
     }
 
     pub(super) fn check_task_switcher(&mut self) -> Result<()> {

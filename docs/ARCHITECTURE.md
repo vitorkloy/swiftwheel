@@ -156,10 +156,13 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
   `MUELLE_CONFIG_DIR`, sem partilhar `%APPDATA%\Muelle`) e arranca `muelle.exe`.
   O JSON segue `Config::default()` do upstream (ícone 48, magnificação,
   `smartHide`, densidade normal, `dockEdgeGap` 8, menuBar nativa em todos os
-  monitores, clima, mascote Santa sempre visível). A única funcionalidade
-  forçada em sentido contrário é `aiUsage: false`: o monitor de uso não é
-  criado e `usage/auth.rs` não lê sessões de outros apps. O SwiftWheel também
-  não chama `muelle --usage-worker`.
+  monitores, mascote Santa sempre visível). O clima fica na menuBar; a
+  cidade (`weatherCity`) é geocodificada no processo Electron e gravada como
+  `weatherLocationMode: city`. `checkUpdates` e `autoUpdate` ficam `false`.
+  `aiUsage` fica `false`: o monitor de uso não é criado e `usage/auth.rs` não
+  lê sessões de outros apps. O SwiftWheel também não chama
+  `muelle --usage-worker`. Com auto-ocultar, a tecla Win volta a mostrar a
+  dock (`HSHELL_TASKMAN`, graça de 450 ms).
 - Desligar / sair: `muelle --quit` e `muelle --restore`.
 - Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).
 - A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize`, auto-hide

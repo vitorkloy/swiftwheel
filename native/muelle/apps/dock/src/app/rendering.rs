@@ -180,6 +180,7 @@ impl App {
             .dock_monitor()
             .context("no se pudo consultar el monitor del dock")?;
         let edge = self.position();
+        let weather_on_dock = self.config.weather && self.menu_bar_weather_placement().is_none();
         let key = StageKey {
             edge_gap: self.config.dock_edge_gap,
             screen: monitor.screen,
@@ -195,6 +196,7 @@ impl App {
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
             weather: self.config.weather,
+            weather_on_dock,
             entries: self.current_entries(),
         };
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
@@ -243,7 +245,7 @@ impl App {
         let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
         let make_layout = |metrics: &Metrics| {
             let mut dock = layout(&kinds, metrics);
-            if key.weather {
+            if key.weather_on_dock {
                 crate::weather::reserve(&mut dock, metrics, edge);
             }
             dock
@@ -270,7 +272,7 @@ impl App {
             dock = make_layout(&metrics);
         }
         dock.width = dock.width.round();
-        if !key.weather {
+        if !key.weather_on_dock {
             dock.elastic_width = dock.width;
         }
         dock.height = dock.height.round();
@@ -303,7 +305,8 @@ impl App {
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
-        let strip = if self.config.hides_automatically() {
+        // Start/Search keeps the strip so the flyout sits above the dock.
+        let strip = if self.config.hides_automatically() && !self.start_open {
             0
         } else {
             (dock.height + margin + px(FLOAT_MARGIN)) as i32
@@ -508,7 +511,7 @@ impl App {
         self.render()?;
         // Last: reserving space is a synchronous call to Explorer (40-60 ms
         // measured), and the dock is already on screen meanwhile.
-        let automatic = self.config.hides_automatically();
+        let automatic = self.config.hides_automatically() && !self.start_open;
         if let Some(appbar) = &mut self.appbar {
             // Auto-hide reserves zero height. Moving the dock must never
             // change the destination monitor's work area.
@@ -547,6 +550,37 @@ impl App {
             card.raise();
         }
         Ok(())
+    }
+
+    /// Re-apply the AppBar strip without rebuilding the scene. Start needs
+    /// the reservation as soon as it opens; auto-hide drops it again after.
+    pub(super) fn reserve_work_area(&mut self) -> Result<()> {
+        let hide = self.config.hides_automatically() && !self.start_open;
+        let Some((screen, edge, strip)) = self.stage.as_ref().map(|stage| {
+            let margin = (FLOAT_MARGIN * stage.scale).round();
+            let strip = if hide {
+                0
+            } else {
+                (stage.layout.height + 2.0 * margin) as i32
+            };
+            (stage.key.screen, stage.key.edge, strip)
+        }) else {
+            return Ok(());
+        };
+        if let Some(appbar) = &mut self.appbar {
+            let reservation = if hide {
+                primary_monitor().map_or(screen, |primary| primary.screen)
+            } else {
+                screen
+            };
+            let side = match edge {
+                DockEdge::Bottom => Edge::Bottom,
+                DockEdge::Left => Edge::Left,
+                DockEdge::Right => Edge::Right,
+            };
+            appbar.reserve(side, reservation, strip);
+        }
+        self.place_windows()
     }
 
     pub(super) fn schedule_trim(&self) {
@@ -650,7 +684,7 @@ impl App {
         let slide = self.slide.value * stage.slide_distance;
         stage.weather_place = stage
             .key
-            .weather
+            .weather_on_dock
             .then(|| {
                 crate::weather::place(stage.frame, &stage.layout, stage.icon, state.right, slide)
             })

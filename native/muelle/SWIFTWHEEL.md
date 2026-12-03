@@ -11,8 +11,8 @@ pelo módulo Dock. O utilizador não instala o Muelle à parte.
 Pasta de settings Tauri (`apps/settings`), site Astro (`muelle/`), spikes,
 packaging, scripts de release/signing, CI e metadados de agentes do upstream.
 O workspace Cargo ficou só com `crates/*` e `apps/dock`. O `Cargo.lock` não
-traz `muelle-settings` nem `spikes`. Sem `muelle-settings.exe`, o dock não
-corre o actualizador mesmo com `checkUpdates` / `autoUpdate` no default.
+traz `muelle-settings` nem `spikes`. O SwiftWheel grava `checkUpdates: false`
+e `autoUpdate: false`, por isso o actualizador não corre.
 
 ## Alterações locais
 
@@ -26,6 +26,16 @@ corre o actualizador mesmo com `checkUpdates` / `autoUpdate` no default.
    `set_usage_enabled` só constroem o monitor de uso quando essa flag está
    ligada, por isso `usage/auth.rs` não lê credenciais. `muelle --usage-worker`
    responde com erro e não chama `usage::worker_main`.
+5. `checkUpdates` e `autoUpdate` ficam `false` no JSON que o SwiftWheel grava.
+6. Tecla Win / Start (`HSHELL_TASKMAN`): com auto-ocultar, a dock volta a
+   aparecer e reserva a faixa enquanto o menu ou a pesquisa estão abertos
+   (graça de 450 ms).
+7. A janela do mascote (`MuelleMascot`) não usa `WS_EX_LAYERED` (com essa
+   flag o compositor deixava a janela topmost vazia) nem um `WS_EX_TOPMOST`
+   próprio quando tem dono. O companheiro fica acima da janela da dock.
+8. O cartão de clima, quando a menuBar está visível, fica na barra à
+   esquerda do relógio. A cidade vem de Definições (`weatherCity`), geocodificada
+   pelo SwiftWheel para `weatherLocationMode: city`.
 
-A dock, a menuBar e o resto dos defaults visuais seguem o `Config::default()`
-deste commit. A licença MIT original está em [LICENSE](LICENSE).
+A dock e a menuBar seguem o `Config::default()` deste commit, com as
+excepções acima. A licença MIT original está em [LICENSE](LICENSE).

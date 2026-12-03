@@ -2900,6 +2900,36 @@ impl MenuBar {
         ))
     }
 
+    /// A slot inside the primary bar, just left of the status cluster, for
+    /// the weather card. Empty while the bar is hidden or the cluster has
+    /// not been laid out.
+    pub fn weather_slot(&self) -> Option<RECT> {
+        self.look.as_ref()?;
+        if !self.shown() {
+            return None;
+        }
+        let cluster = self
+            .zones
+            .iter()
+            .map(|(left, _, _)| *left)
+            .fold(f32::INFINITY, f32::min);
+        if !cluster.is_finite() {
+            return None;
+        }
+        let height = (self.bounds.bottom - self.bounds.top - 4).max(8);
+        let width = ((height as f32) * 4.4).round() as i32;
+        let right = self.bounds.left + cluster as i32 - 8;
+        let left = right - width;
+        let top = self.bounds.top + 2;
+        let bottom = top + height;
+        (left > self.bounds.left + 96 && top < bottom).then_some(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    }
+
     /// Whether the bar is on screen now.
     /// Where the mascot can walk in the bar now, with the bar's scale: the
     /// primary bar's free stretch while it shows, with no popup open.

@@ -28,6 +28,8 @@ const DEFAULT_DOCK = {
   menuBarAutoHide: false,
   menuBarAllDisplays: true,
   menuBarNotifications: false,
+  /** Cidade do clima na barra. Vazio: não apaga uma cidade que o Muelle já tenha. */
+  weatherCity: "",
   pins: [],
   pinsSeeded: false,
 };
@@ -78,6 +80,26 @@ function upgradeLegacyDockPreset(src) {
   };
 }
 
+function cleanCity(value) {
+  return String(value || "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 80);
+}
+
+function validWeatherCity(city) {
+  if (!city || typeof city !== "object") return null;
+  const latitudeE2 = Math.round(Number(city.latitudeE2));
+  const longitudeE2 = Math.round(Number(city.longitudeE2));
+  const label = cleanCity(city.label).slice(0, 160);
+  if (!label || !Number.isFinite(latitudeE2) || !Number.isFinite(longitudeE2)) return null;
+  if (latitudeE2 < -9000 || latitudeE2 > 9000 || longitudeE2 < -18000 || longitudeE2 > 18000) return null;
+  const next = { label, latitudeE2, longitudeE2 };
+  const timezone = typeof city.timezone === "string" ? city.timezone.trim() : "";
+  if (timezone && timezone.length <= 80 && !/[\u0000-\u001f]/.test(timezone)) next.timezone = timezone;
+  return next;
+}
+
 function normalizeDockSettings(raw) {
   const src = upgradeLegacyDockPreset(raw && typeof raw === "object" ? raw : {});
   const pins = Array.isArray(src.pins) ? src.pins.map(normalizeDockPin).filter(Boolean) : [];
@@ -96,6 +118,7 @@ function normalizeDockSettings(raw) {
     menuBarAutoHide: src.menuBarAutoHide === true,
     menuBarAllDisplays: true,
     menuBarNotifications: src.menuBarNotifications === true,
+    weatherCity: cleanCity(src.weatherCity),
     pins,
     pinsSeeded: src.pinsSeeded === true,
   };
@@ -141,9 +164,11 @@ function muelleLanguage(language) {
 
 /**
  * Overlay das preferências do SwiftWheel no JSON camelCase do Muelle.
- * Os valores batem com Config::default() do upstream, excepto aiUsage, que
- * fica sempre false: o painel de uso de IA não arranca e usage/auth.rs não lê
- * sessões de outros apps. A menuBar é a nativa (notch, largura cheia).
+ * Os valores batem com Config::default() do upstream, excepto:
+ * - aiUsage fica sempre false: o painel de uso de IA não arranca e
+ *   usage/auth.rs não lê sessões de outros apps.
+ * - checkUpdates e autoUpdate ficam false: sem actualizador em segundo plano.
+ * A menuBar é a nativa (notch, largura cheia).
  */
 function muelleConfigFromDock(settings, extras) {
   const cfg = normalizeDockSettings(settings);
@@ -178,8 +203,8 @@ function muelleConfigFromDock(settings, extras) {
     mascotCharacter: "santa",
     mascotAlwaysVisible: true,
     mascotBreakReminder: false,
-    checkUpdates: true,
-    autoUpdate: true,
+    checkUpdates: false,
+    autoUpdate: false,
     language: muelleLanguage(extras && extras.language),
   };
   if (cfg.pinsSeeded) {
@@ -216,14 +241,80 @@ function mergeMuelleConfig(existing, mapped) {
   next.mascotAlwaysVisible = true;
   next.weather = true;
   next.accessoryBattery = false;
-  next.checkUpdates = true;
-  next.autoUpdate = true;
-  // Única divergência de funcionalidade: não ler credenciais de outros apps.
+  next.checkUpdates = false;
+  next.autoUpdate = false;
+  // Não ler credenciais de outros apps.
   next.aiUsage = false;
   for (const key of Object.keys(next)) {
     if (looksLikeSecretKey(key)) delete next[key];
   }
   return next;
+}
+
+/**
+ * Cidade manual do clima. Sem resolução nova, uma query igual à já gravada
+ * mantém as coordenadas. Query vazia só apaga a cidade que o SwiftWheel
+ * escreveu (weatherCityQuery). Uma cidade do próprio Muelle, sem essa marca,
+ * fica intacta.
+ */
+function applyWeatherCity(next, settings, extras) {
+  const query = cleanCity(settings && settings.weatherCity);
+  const resolved = validWeatherCity(extras && extras.resolvedWeatherCity);
+  if (resolved) {
+    next.weatherLocationMode = "city";
+    next.weatherCity = resolved;
+    next.weatherCityQuery = query || resolved.label;
+    return;
+  }
+  const savedQuery = cleanCity(next.weatherCityQuery);
+  const saved = validWeatherCity(next.weatherCity);
+  if (!query) {
+    if (savedQuery) {
+      delete next.weatherCity;
+      delete next.weatherCityQuery;
+      next.weatherLocationMode = "auto";
+    }
+    return;
+  }
+  if (saved && (savedQuery === query || saved.label.toLowerCase() === query.toLowerCase())) {
+    next.weatherLocationMode = "city";
+    next.weatherCity = saved;
+    next.weatherCityQuery = query;
+  }
+}
+
+/** True quando a cidade digitada ainda não tem coordenadas gravadas. */
+function weatherCityPending(dir, settings) {
+  const query = cleanCity(settings && settings.weatherCity);
+  if (!query) return false;
+  let existing = null;
+  try {
+    existing = JSON.parse(fs.readFileSync(muelleConfigPath(dir), "utf8"));
+  } catch {
+    existing = null;
+  }
+  const savedQuery = cleanCity(existing && existing.weatherCityQuery);
+  const saved = validWeatherCity(existing && existing.weatherCity);
+  return !(saved && (savedQuery === query || saved.label.toLowerCase() === query.toLowerCase()));
+}
+
+/** Open-Meteo, sem chave. Devolve a cidade no formato do Muelle ou null. */
+async function geocodeWeatherCity(query) {
+  const name = cleanCity(query);
+  if (!name || typeof fetch !== "function") return null;
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=1&language=pt&format=json&name=${encodeURIComponent(name)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) return null;
+  const data = await response.json();
+  const hit = data && Array.isArray(data.results) ? data.results[0] : null;
+  if (!hit) return null;
+  const parts = [hit.name, hit.admin1, hit.country].filter((part) => typeof part === "string" && part.trim());
+  return validWeatherCity({
+    label: parts.join(", ") || name,
+    latitudeE2: Math.round(Number(hit.latitude) * 100),
+    longitudeE2: Math.round(Number(hit.longitude) * 100),
+    timezone: hit.timezone,
+  });
 }
 
 function muelleConfigPath(dir) {
@@ -245,6 +336,7 @@ function writeMuelleConfig(dir, settings, extras) {
   }
   const mapped = muelleConfigFromDock(settings, extras);
   const next = mergeMuelleConfig(existing, mapped);
+  applyWeatherCity(next, settings, extras);
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
   fs.renameSync(tmp, file);
@@ -322,6 +414,10 @@ module.exports = {
   muelleLanguage,
   muelleConfigFromDock,
   mergeMuelleConfig,
+  cleanCity,
+  applyWeatherCity,
+  weatherCityPending,
+  geocodeWeatherCity,
   muelleConfigPath,
   writeMuelleConfig,
   helperStdinWritable,

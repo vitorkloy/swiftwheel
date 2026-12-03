@@ -116,8 +116,8 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.weather, true);
     assert.equal(mapped.accessoryBattery, false);
     assert.equal(mapped.aiUsage, false);
-    assert.equal(mapped.checkUpdates, true);
-    assert.equal(mapped.autoUpdate, true);
+    assert.equal(mapped.checkUpdates, false);
+    assert.equal(mapped.autoUpdate, false);
     assert.equal(mapped.language, "pt");
     assert.equal(mapped.pinned, undefined);
   });
@@ -196,6 +196,8 @@ describe("muelle config mapping", () => {
     assert.equal(json.aiUsage, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
+    assert.equal(json.checkUpdates, false);
+    assert.equal(json.autoUpdate, false);
     const island = lib.writeMuelleConfig(tmp, { menuBar: false, menuBarIslandStyle: "bubble" }, { language: "pt" });
     const islandJson = JSON.parse(fs.readFileSync(island, "utf8"));
     assert.equal(islandJson.menuBar, true);
@@ -203,6 +205,60 @@ describe("muelle config mapping", () => {
     assert.equal(islandJson.menuBarIslandStyle, "notch");
     assert.equal(islandJson.menuBarAllDisplays, true);
     assert.equal(islandJson.aiUsage, false);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("cidade do clima: resolução grava coordenadas; vazio não apaga cidade alheia", () => {
+    const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "muelle-city-"));
+    const city = {
+      label: "São Paulo, Brasil",
+      latitudeE2: -2355,
+      longitudeE2: -4663,
+      timezone: "America/Sao_Paulo",
+    };
+    const file = lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, { resolvedWeatherCity: city });
+    const json = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(json.weatherLocationMode, "city");
+    assert.equal(json.weatherCity.label, "São Paulo, Brasil");
+    assert.equal(json.weatherCity.latitudeE2, -2355);
+    assert.equal(json.weatherCity.longitudeE2, -4663);
+    assert.equal(json.weatherCity.timezone, "America/Sao_Paulo");
+    assert.equal(json.weatherCityQuery, "São Paulo");
+    assert.equal(json.aiUsage, false);
+    const kept = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, {}),
+      "utf8",
+    ));
+    assert.equal(kept.weatherCity.latitudeE2, -2355);
+    assert.equal(kept.weatherLocationMode, "city");
+    assert.equal(lib.weatherCityPending(tmp, { weatherCity: "São Paulo" }), false);
+    assert.equal(lib.weatherCityPending(tmp, { weatherCity: "Rio" }), true);
+    fs.writeFileSync(path.join(tmp, "config.json"), JSON.stringify({
+      weatherLocationMode: "city",
+      weatherCity: { label: "Lisboa", latitudeE2: 3872, longitudeE2: -914 },
+    }));
+    const foreign = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "" }, {}),
+      "utf8",
+    ));
+    assert.equal(foreign.weatherCity.label, "Lisboa");
+    assert.equal(foreign.weatherLocationMode, "city");
+    lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, { resolvedWeatherCity: city });
+    const cleared = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "  " }, {}),
+      "utf8",
+    ));
+    assert.equal(cleared.weatherCity, undefined);
+    assert.equal(cleared.weatherCityQuery, undefined);
+    assert.equal(cleared.weatherLocationMode, "auto");
+    const rejected = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "Lugar" }, {
+        resolvedWeatherCity: { label: "Lugar", latitudeE2: 99999, longitudeE2: 0 },
+      }),
+      "utf8",
+    ));
+    assert.equal(rejected.weatherLocationMode, "auto");
+    assert.equal(rejected.weatherCity, undefined);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

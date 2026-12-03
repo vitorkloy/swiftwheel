@@ -116,6 +116,11 @@ const HSHELL_WINDOWDESTROYED: usize = 2;
 const HSHELL_REDRAW: usize = 6;
 /// The keyboard language changed.
 const HSHELL_LANGUAGE: usize = 8;
+/// Win key, Start, or Search. Fires while an auto-hidden dock is off-screen.
+const HSHELL_TASKMAN: usize = 7;
+/// Keep the dock up this long after Win/Start, so a late host does not flash.
+const START_GRACE: std::time::Duration = std::time::Duration::from_millis(450);
+const START_TIMER: usize = 23;
 /// `wParam` of WM_SETTINGCHANGE when the work area changes. The dock's own
 /// reservation causes this, so handling it would create a loop.
 const SPI_SETWORKAREA: usize = 0x002F;
@@ -577,6 +582,9 @@ struct StageKey {
     max_scale: f32,
     indicators: bool,
     weather: bool,
+    /// The card sits on the dock's trailing edge. False when the menu bar
+    /// has a slot and the dock must not grow a weather tail.
+    weather_on_dock: bool,
     entries: Vec<Entry>,
 }
 
@@ -752,6 +760,12 @@ pub(crate) struct App {
     spring_opened_group: bool,
     /// The Alt+Tab switcher is open; an auto-hidden dock shows meanwhile.
     switching: bool,
+    /// Start or Search is open, or Win is held. An auto-hidden dock stays up
+    /// and reserves its strip so the flyout sits above it.
+    start_open: bool,
+    /// When Start was last seen (or Win was down). `check_start_menu` waits
+    /// `START_GRACE` after this before hiding.
+    start_opened_at: Option<Instant>,
     switch_started: Instant,
     switch_ended: Option<Instant>,
     /// When the dock started (the update waits a little after it).

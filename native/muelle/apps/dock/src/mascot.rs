@@ -38,8 +38,9 @@ use windows::{
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_SHOWNOACTIVATE,
-            ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos,
+            ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
@@ -1610,6 +1611,7 @@ impl Mascot {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        present_window(hwnd);
         Ok(Self {
             hwnd,
             _target: target,
@@ -1919,8 +1921,32 @@ fn sprite(gfx: &Gfx, image: &IconImage) -> Result<SpriteVisual> {
     Ok(sprite)
 }
 
+/// Forces a composition present. A window created at its final size sometimes
+/// stays blank until it is positioned again.
+pub(super) fn present_window(hwnd: HWND) {
+    // SAFETY: Our window; position and z-order stay as they are.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW,
+        );
+    }
+}
+
 /// `owner`, when given, keeps the window above it (the menu bar, which
 /// raises itself whenever it redraws).
+///
+/// Not `WS_EX_LAYERED`: that style left the compositor target blank (the
+/// `MuelleMascot` window existed, topmost, with no character) and allocated
+/// a redirection surface the width of the dock. The dock and the weather
+/// card draw through `WS_EX_NOREDIRECTIONBITMAP` without it. An owned window
+/// is already above its topmost owner, so it does not take its own topmost
+/// slot — a second topmost band the size of the dock was part of the freeze.
 fn create_window(rect: RECT, owner: Option<HWND>) -> Result<HWND> {
     static CLASS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let class = w!("MuelleMascot");
@@ -1937,13 +1963,13 @@ fn create_window(rect: RECT, owner: Option<HWND>) -> Result<HWND> {
             });
         });
         // Click-through: the crab never takes a click from what is under it.
+        let mut style =
+            WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if owner.is_none() {
+            style |= WS_EX_TOPMOST;
+        }
         Ok(CreateWindowExW(
-            WS_EX_LAYERED
-                | WS_EX_TRANSPARENT
-                | WS_EX_NOREDIRECTIONBITMAP
-                | WS_EX_TOPMOST
-                | WS_EX_TOOLWINDOW
-                | WS_EX_NOACTIVATE,
+            style,
             class,
             &HSTRING::new(),
             WS_POPUP,

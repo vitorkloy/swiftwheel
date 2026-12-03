@@ -268,6 +268,8 @@ pub fn run() -> Result<()> {
             spring: None,
             spring_opened_group: false,
             switching: false,
+            start_open: false,
+            start_opened_at: None,
             switch_started: Instant::now(),
             switch_ended: None,
             launched: Instant::now(),
@@ -584,6 +586,12 @@ impl App {
         if let Err(error) = self.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
         }
+        // The bar now has a slot for the weather card, so the dock drops the
+        // tail it reserved before the bar existed.
+        if let Err(error) = self.refresh_dock() {
+            muelle_shell::log::line(&format!("clima na barra: {error:#}"));
+        }
+        self.sync_weather();
         muelle_shell::log::line(&format!(
             "inicio: barra superior lista en {} ms, tras el primer fotograma del Dock",
             started.elapsed().as_millis()

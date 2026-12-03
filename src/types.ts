@@ -146,6 +146,8 @@ export interface DockSettings {
   /** A menuBar em todos os monitores, como o default do Muelle. */
   menuBarAllDisplays: boolean;
   menuBarNotifications: boolean;
+  /** Cidade mostrada no clima da barra. Vazio deixa o modo automático. */
+  weatherCity: string;
   pins: DockPin[];
   /** True depois da primeira semente; pins vazio passa a ser intencional. */
   pinsSeeded?: boolean;

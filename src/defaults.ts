@@ -47,6 +47,7 @@ export const DEFAULT_DOCK: DockSettings = {
   menuBarAutoHide: false,
   menuBarAllDisplays: true,
   menuBarNotifications: false,
+  weatherCity: "",
   pins: [],
   pinsSeeded: false,
 };

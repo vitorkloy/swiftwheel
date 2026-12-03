@@ -121,7 +121,8 @@ interface SettingItem {
   group: string;
   title: string;
   description?: string;
-  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note';
+  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note' | 'text';
+  placeholder?: string;
   enabled?: boolean;
   value?: string;
   min?: number;
@@ -199,7 +200,10 @@ const PT: Record<string, string> = {
   'Muelle dock: magnification and auto-hide.': 'Dock Muelle: magnificação e auto-hide.',
   'Muelle dock: magnification, auto-hide, and an optional top island.': 'Dock Muelle: magnificação, auto-hide e barra de menu nativa.',
   'Muelle dock: magnification, auto-hide, and the native top menu bar.': 'Dock Muelle: magnificação, auto-hide e barra de menu nativa.',
-  'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather and the mascot are on. Accessory battery stays off, as in Muelle. AI usage stays off.': 'Sempre embaixo, com os padrões do Muelle: ícones de 48 px, magnificação, ocultação inteligente e a barra de menu nativa em todos os monitores. Clima e mascote ligados. A bateria de acessórios continua desligada, como no Muelle. O uso de IA fica desligado.',
+  'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather sits on the menu bar. The Win key shows an auto-hidden dock. Updates stay off. The mascot is on. Accessory battery stays off, as in Muelle. AI usage stays off.': 'Sempre embaixo, com os padrões do Muelle: ícones de 48 px, magnificação, ocultação inteligente e a barra de menu nativa em todos os monitores. O clima fica na barra. A tecla Win mostra a dock em auto-ocultar. Atualizações ficam desligadas. O mascote está ligado. A bateria de acessórios continua desligada, como no Muelle. O uso de IA fica desligado.',
+  'Weather city': 'Cidade do clima',
+  'City on the menu bar weather widget. Leave it empty for automatic location.': 'Cidade no clima da barra. Vazio usa a localização automática.',
+  'City name': 'Nome da cidade',
   'Enable Dock': 'Ligar a Dock',
   'Starts Muelle and hides the Windows taskbar. Off quits Muelle and restores the taskbar.': 'Inicia o Muelle e esconde a barra do Windows. Desligada, o Muelle encerra e a barra volta.',
   'Width of each Dock icon.': 'Largura de cada ícone da Dock.',
@@ -1089,7 +1093,13 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         range('dock-delay', 'Dock', 'Auto-hide delay', 'How long the Dock stays after the pointer leaves. Mapped to Muelle speed (fast / normal / smooth).',
           dock.autoHideDelayMs, 0, 800, (value) => updateDock({ autoHideDelayMs: value }), (value) => `${Math.round(value)} ms`, 10),
         {
-          key: 'dock-note', group: 'Dock', title: 'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather and the mascot are on. Accessory battery stays off, as in Muelle. AI usage stays off.',
+          key: 'dock-city', group: 'Dock', title: 'Weather city',
+          description: 'City on the menu bar weather widget. Leave it empty for automatic location.',
+          kind: 'text', value: dock.weatherCity || '', placeholder: 'City name',
+          onChange: (value) => updateDock({ weatherCity: String(value) }),
+        },
+        {
+          key: 'dock-note', group: 'Dock', title: 'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather sits on the menu bar. The Win key shows an auto-hidden dock. Updates stay off. The mascot is on. Accessory battery stays off, as in Muelle. AI usage stays off.',
           kind: 'note',
         },
       ],
@@ -1667,6 +1677,23 @@ function SettingRow({ item, tr, locked }: { item: SettingItem; tr: (text?: strin
             {ActionIcon && <ActionIcon size={14} strokeWidth={1.9} />}
             {tr(item.actionLabel)}
           </button>
+        )}
+
+        {item.kind === 'text' && (
+          <input
+            key={item.value}
+            className="zs-city"
+            type="text"
+            defaultValue={item.value}
+            placeholder={item.placeholder ? tr(item.placeholder) : undefined}
+            aria-labelledby={`${item.key}-label`}
+            maxLength={80}
+            spellCheck={false}
+            onBlur={(event) => item.onChange?.(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
         )}
       </div>
 
