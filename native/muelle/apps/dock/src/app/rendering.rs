@@ -180,6 +180,7 @@ impl App {
             .dock_monitor()
             .context("no se pudo consultar el monitor del dock")?;
         let edge = self.position();
+        let weather_on_dock = self.config.weather && self.menu_bar_weather_placement().is_none();
         let key = StageKey {
             edge_gap: self.config.dock_edge_gap,
             screen: monitor.screen,
@@ -195,6 +196,7 @@ impl App {
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
             weather: self.config.weather,
+            weather_on_dock,
             entries: self.current_entries(),
         };
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
@@ -243,7 +245,7 @@ impl App {
         let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
         let make_layout = |metrics: &Metrics| {
             let mut dock = layout(&kinds, metrics);
-            if key.weather {
+            if key.weather_on_dock {
                 crate::weather::reserve(&mut dock, metrics, edge);
             }
             dock
@@ -270,7 +272,7 @@ impl App {
             dock = make_layout(&metrics);
         }
         dock.width = dock.width.round();
-        if !key.weather {
+        if !key.weather_on_dock {
             dock.elastic_width = dock.width;
         }
         dock.height = dock.height.round();
@@ -303,6 +305,8 @@ impl App {
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
+        // Win/Start reveals the dock as an overlay and must not reserve a strip:
+        // an AppBar reservation resizes maximized windows.
         let strip = if self.config.hides_automatically() {
             0
         } else {
@@ -546,6 +550,8 @@ impl App {
         if let Some(card) = &self.weather.card {
             card.raise();
         }
+        // Start and an auto-hidden shell drop the taskbar ghost between frames.
+        muelle_shell::taskbar::maintain_ghost();
         Ok(())
     }
 
@@ -650,7 +656,7 @@ impl App {
         let slide = self.slide.value * stage.slide_distance;
         stage.weather_place = stage
             .key
-            .weather
+            .weather_on_dock
             .then(|| {
                 crate::weather::place(stage.frame, &stage.layout, stage.icon, state.right, slide)
             })

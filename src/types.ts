@@ -129,6 +129,11 @@ export interface DockSettings {
   liftPx: number;
   /** Magnificação dos vizinhos no hover. Ligada por padrão, como no Muelle. */
   magnification: boolean;
+  /**
+   * Tamanho do ícone ampliado. Ausente: o Muelle fica com o valor já gravado,
+   * ou com o derivado de iconSize quando ainda não há nenhum.
+   */
+  magnifiedSize?: number;
   /** Auto-hide clássico. Desligado por padrão: o Muelle usa ocultação inteligente. */
   autoHide: boolean;
   /** Delay em ms, mapeado para a velocidade de auto-hide do Muelle. O default (80) é fast. */
@@ -137,15 +142,24 @@ export interface DockSettings {
   position: "bottom";
   /** Guardado por compatibilidade; o Muelle não expõe este controlo. */
   monitor: "follow-mouse" | "primary";
-  /** Barra de menu nativa do Muelle. Sempre ligada; não é a ilha estreita custom. */
+  /** Barra de menu nativa. Desligada por padrão; false explícito não volta a ligar. */
   menuBar: boolean;
   /** Música na menuBar nativa. Sem credenciais e sem o painel de uso de IA. */
   menuBarMusic: boolean;
   menuBarIslandStyle: "notch" | "bubble";
   menuBarAutoHide: boolean;
-  /** A menuBar em todos os monitores, como o default do Muelle. */
+  /** A menuBar em todos os monitores quando a barra está ligada. */
   menuBarAllDisplays: boolean;
   menuBarNotifications: boolean;
+  /** compact | normal | spacious. O padrão é compact. */
+  dockDensity: "compact" | "normal" | "spacious";
+  /** Personagem na dock. Desligado por padrão e assim fica depois de reiniciar. */
+  mascot: boolean;
+  mascotAlwaysVisible: boolean;
+  /** Cartão do clima. Desligado por padrão. */
+  weather: boolean;
+  /** Cidade mostrada no clima da barra. Vazio deixa o modo automático. */
+  weatherCity: string;
   pins: DockPin[];
   /** True depois da primeira semente; pins vazio passa a ser intencional. */
   pinsSeeded?: boolean;

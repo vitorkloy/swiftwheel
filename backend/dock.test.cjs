@@ -11,20 +11,25 @@ const prefs = require("./prefs.cjs");
 const root = path.join(__dirname, "..");
 
 describe("dock-lib", () => {
-  it("defaults: desligada, smart hide, magnificação, embaixo, ícone 48", () => {
+  it("defaults: desligada, smart hide, magnificação, embaixo, ícone 28, sem barra nem mascote", () => {
     const cfg = lib.normalizeDockSettings(undefined);
     assert.equal(cfg.enabled, false);
     assert.equal(cfg.autoHide, false);
     assert.equal(cfg.autoHideDelayMs, 80);
     assert.equal(cfg.magnification, true);
-    assert.equal(cfg.iconSize, 48);
+    assert.equal(cfg.iconSize, 28);
+    assert.equal(cfg.magnifiedSize, undefined);
     assert.equal(cfg.position, "bottom");
-    assert.equal(cfg.menuBar, true);
+    assert.equal(cfg.menuBar, false);
     assert.equal(cfg.menuBarMusic, true);
     assert.equal(cfg.menuBarIslandStyle, "notch");
     assert.equal(cfg.menuBarAutoHide, false);
     assert.equal(cfg.menuBarAllDisplays, true);
     assert.equal(cfg.menuBarNotifications, false);
+    assert.equal(cfg.dockDensity, "compact");
+    assert.equal(cfg.mascot, false);
+    assert.equal(cfg.mascotAlwaysVisible, false);
+    assert.equal(cfg.weather, false);
     assert.equal(lib.normalizeDockSettings({ position: "left" }).position, "bottom");
     assert.equal(lib.normalizeDockSettings({ position: "right" }).position, "bottom");
     assert.deepEqual(cfg.pins, []);
@@ -40,7 +45,7 @@ describe("dock-lib", () => {
       autoHideDelayMs: 150,
       pins: [{ command: "notepad" }],
     });
-    assert.equal(cfg.iconSize, 48);
+    assert.equal(cfg.iconSize, 28);
     assert.equal(cfg.magnification, true);
     assert.equal(cfg.autoHide, false);
     assert.equal(cfg.autoHideDelayMs, 80);
@@ -56,14 +61,23 @@ describe("dock-lib", () => {
     assert.equal(custom.magnification, false);
   });
 
-  it("menuBar nativa liga sempre no JSON do Muelle, sem estilo de ilha estreita", () => {
-    const mapped = lib.muelleConfigFromDock({ enabled: true, menuBar: false, menuBarIslandStyle: "bubble" });
-    assert.equal(mapped.menuBar, true);
+  it("menuBar desligada fica desligada; o estilo de ilha estreita não volta", () => {
+    const mapped = lib.muelleConfigFromDock({
+      enabled: true,
+      menuBar: false,
+      menuBarAllDisplays: false,
+      menuBarIslandStyle: "bubble",
+    });
+    assert.equal(mapped.menuBar, false);
+    assert.equal(mapped.menuBarAllDisplays, false);
     assert.equal(mapped.menuBarMusic, true);
     assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.menuBarAutoHide, false);
     assert.equal(mapped.aiUsage, false);
     assert.equal(lib.normalizeDockSettings({ menuBarIslandStyle: "weird" }).menuBarIslandStyle, "notch");
+    assert.equal(lib.normalizeDockSettings({}).menuBar, false);
+    assert.equal(lib.normalizeDockSettings({ menuBar: false }).menuBar, false);
+    assert.equal(lib.normalizeDockSettings({ menuBarAllDisplays: false }).menuBarAllDisplays, false);
   });
 
   it("pins vazios depois de pinsSeeded não voltam à semente", () => {
@@ -99,27 +113,31 @@ describe("muelle config mapping", () => {
     }, { language: "pt" });
     assert.equal(mapped.iconSize, 56);
     assert.equal(mapped.magnification, true);
-    assert.equal(mapped.magnifiedSize, 90);
+    assert.equal(mapped.magnifiedSize, undefined);
+    assert.equal(lib.magnifiedSizeFor(56), 90);
     assert.equal(mapped.autoHide, true);
     assert.equal(mapped.smartHide, false);
     assert.equal(mapped.dockPosition, "bottom");
-    assert.equal(mapped.dockDensity, "normal");
+    assert.equal(mapped.dockDensity, "compact");
     assert.equal(mapped.dockEdgeGap, 8);
     assert.equal(mapped.dockAutoHideSpeed, "normal");
-    assert.equal(mapped.menuBar, true);
+    assert.equal(mapped.menuBar, false);
     assert.equal(mapped.menuBarMusic, true);
     assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.menuBarAllDisplays, true);
-    assert.equal(mapped.mascot, true);
-    assert.equal(mapped.mascotCharacter, "santa");
-    assert.equal(mapped.mascotAlwaysVisible, true);
-    assert.equal(mapped.weather, true);
+    assert.equal(mapped.mascot, false);
+    assert.equal(mapped.mascotAlwaysVisible, false);
+    assert.equal(mapped.weather, false);
     assert.equal(mapped.accessoryBattery, false);
     assert.equal(mapped.aiUsage, false);
-    assert.equal(mapped.checkUpdates, true);
-    assert.equal(mapped.autoUpdate, true);
+    assert.equal(mapped.checkUpdates, false);
+    assert.equal(mapped.autoUpdate, false);
     assert.equal(mapped.language, "pt");
     assert.equal(mapped.pinned, undefined);
+    const fresh = lib.mergeMuelleConfig(null, mapped);
+    assert.equal(fresh.magnifiedSize, 90);
+    assert.equal(fresh.mascotCharacter, "santa");
+    assert.equal(fresh.aiUsage, false);
   });
 
   it("sem auto-hide clássico grava smart hide e velocidade fast, como o Muelle", () => {
@@ -127,8 +145,9 @@ describe("muelle config mapping", () => {
     assert.equal(mapped.autoHide, false);
     assert.equal(mapped.smartHide, true);
     assert.equal(mapped.dockAutoHideSpeed, "fast");
-    assert.equal(mapped.iconSize, 48);
-    assert.equal(mapped.magnifiedSize, 77);
+    assert.equal(mapped.iconSize, 28);
+    assert.equal(mapped.magnifiedSize, undefined);
+    assert.equal(lib.mergeMuelleConfig(null, mapped).magnifiedSize, lib.magnifiedSizeFor(28));
     assert.equal(mapped.aiUsage, false);
   });
 
@@ -146,7 +165,7 @@ describe("muelle config mapping", () => {
       menuBarIslandStyle: "bubble",
     });
     assert.deepEqual(mapped.pinned, ["C:\\\\Windows\\\\notepad.exe"]);
-    assert.equal(mapped.menuBar, true);
+    assert.equal(mapped.menuBar, false);
     assert.equal(mapped.menuBarMusic, true);
     assert.equal(mapped.menuBarIslandStyle, "notch");
     assert.equal(mapped.aiUsage, false);
@@ -160,12 +179,13 @@ describe("muelle config mapping", () => {
       menuBarClockTarget: "C:\\\\Apps\\\\Calendar.lnk",
       pinned: ["old"],
     }, mapped);
-    assert.equal(merged.mascot, true);
-    assert.equal(merged.menuBar, true);
+    assert.equal(merged.mascot, false);
+    assert.equal(merged.menuBar, false);
     assert.equal(merged.menuBarMusic, true);
     assert.equal(merged.menuBarIslandStyle, "notch");
     assert.equal(merged.menuBarAllDisplays, true);
-    assert.equal(merged.weather, true);
+    assert.equal(merged.weather, false);
+    assert.equal(merged.dockDensity, "compact");
     assert.equal(merged.accessoryBattery, false);
     assert.equal(merged.aiUsage, false);
     assert.equal(merged.menuBarClockTarget, "C:\\\\Apps\\\\Calendar.lnk");
@@ -184,25 +204,160 @@ describe("muelle config mapping", () => {
     const file = lib.writeMuelleConfig(tmp, { iconSize: 48, autoHide: false, position: "right" }, { language: "en" });
     const json = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.equal(json.iconSize, 48);
+    assert.equal(json.magnifiedSize, lib.magnifiedSizeFor(48));
     assert.equal(json.autoHide, false);
     assert.equal(json.smartHide, true);
     assert.equal(json.dockPosition, "bottom");
-    assert.equal(json.dockDensity, "normal");
-    assert.equal(json.menuBar, true);
+    assert.equal(json.dockDensity, "compact");
+    assert.equal(json.menuBar, false);
     assert.equal(json.menuBarMusic, true);
     assert.equal(json.menuBarIslandStyle, "notch");
-    assert.equal(json.mascot, true);
-    assert.equal(json.weather, true);
+    assert.equal(json.mascot, false);
+    assert.equal(json.mascotAlwaysVisible, false);
+    assert.equal(json.weather, false);
     assert.equal(json.aiUsage, false);
     assert.equal(json.language, "en");
     assert.equal(json.authToken, undefined);
-    const island = lib.writeMuelleConfig(tmp, { menuBar: false, menuBarIslandStyle: "bubble" }, { language: "pt" });
+    assert.equal(json.checkUpdates, false);
+    assert.equal(json.autoUpdate, false);
+    const island = lib.writeMuelleConfig(tmp, { menuBar: false, menuBarAllDisplays: false, menuBarIslandStyle: "bubble" }, { language: "pt" });
     const islandJson = JSON.parse(fs.readFileSync(island, "utf8"));
-    assert.equal(islandJson.menuBar, true);
+    assert.equal(islandJson.menuBar, false);
     assert.equal(islandJson.menuBarMusic, true);
     assert.equal(islandJson.menuBarIslandStyle, "notch");
-    assert.equal(islandJson.menuBarAllDisplays, true);
+    assert.equal(islandJson.menuBarAllDisplays, false);
+    const again = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { menuBar: false, menuBarAllDisplays: false }, { language: "pt" }),
+      "utf8",
+    ));
+    assert.equal(again.menuBar, false);
+    assert.equal(again.menuBarAllDisplays, false);
+    assert.equal(again.aiUsage, false);
     assert.equal(islandJson.aiUsage, false);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("mascote, clima, tamanho e densidade do config-v2 sobrevivem ao próximo arranque", () => {
+    const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "muelle-persist-"));
+    const prefs = {
+      iconSize: 28,
+      magnifiedSize: 40,
+      dockDensity: "compact",
+      menuBar: false,
+      mascot: false,
+      mascotAlwaysVisible: false,
+      weather: false,
+    };
+    const file = lib.writeMuelleConfig(tmp, prefs, { language: "pt" });
+    const mid = JSON.parse(fs.readFileSync(file, "utf8"));
+    mid.mascot = true;
+    mid.mascotAlwaysVisible = true;
+    mid.weather = true;
+    mid.dockDensity = "normal";
+    mid.iconSize = 48;
+    mid.magnifiedSize = 77;
+    mid.menuBar = true;
+    mid.menuBarClockTarget = "C:\\\\Apps\\\\Calendar.lnk";
+    mid.mascotCharacter = "cat";
+    mid.apiToken = "nope";
+    fs.writeFileSync(file, JSON.stringify(mid));
+    const again = JSON.parse(fs.readFileSync(lib.writeMuelleConfig(tmp, prefs, { language: "pt" }), "utf8"));
+    assert.equal(again.iconSize, 28);
+    assert.equal(again.magnifiedSize, 40);
+    assert.equal(again.dockDensity, "compact");
+    assert.equal(again.menuBar, false);
+    assert.equal(again.mascot, false);
+    assert.equal(again.mascotAlwaysVisible, false);
+    assert.equal(again.weather, false);
+    assert.equal(again.mascotCharacter, "cat");
+    assert.equal(again.menuBarClockTarget, "C:\\\\Apps\\\\Calendar.lnk");
+    assert.equal(again.apiToken, undefined);
+    assert.equal(again.aiUsage, false);
+    assert.equal(again.checkUpdates, false);
+    assert.equal(again.autoUpdate, false);
+    assert.equal(again.dockPosition, "bottom");
+    const on = JSON.parse(fs.readFileSync(lib.writeMuelleConfig(tmp, {
+      iconSize: 64,
+      magnifiedSize: 100,
+      dockDensity: "spacious",
+      menuBar: true,
+      mascot: true,
+      mascotAlwaysVisible: true,
+      weather: true,
+    }, { language: "pt" }), "utf8"));
+    assert.equal(on.iconSize, 64);
+    assert.equal(on.magnifiedSize, 100);
+    assert.equal(on.dockDensity, "spacious");
+    assert.equal(on.menuBar, true);
+    assert.equal(on.mascot, true);
+    assert.equal(on.mascotAlwaysVisible, true);
+    assert.equal(on.weather, true);
+    assert.equal(on.aiUsage, false);
+    const kept = lib.mergeMuelleConfig({
+      magnifiedSize: 60,
+      mascotCharacter: "cat",
+      menuBarClockTarget: "keep",
+    }, lib.muelleConfigFromDock({ iconSize: 28, mascot: false, weather: false, dockDensity: "compact", menuBar: false }));
+    assert.equal(kept.magnifiedSize, 60);
+    assert.equal(kept.mascotCharacter, "cat");
+    assert.equal(kept.menuBarClockTarget, "keep");
+    assert.equal(kept.iconSize, 28);
+    assert.equal(kept.mascot, false);
+    assert.equal(kept.aiUsage, false);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("cidade do clima: resolução grava coordenadas; vazio não apaga cidade alheia", () => {
+    const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "muelle-city-"));
+    const city = {
+      label: "São Paulo, Brasil",
+      latitudeE2: -2355,
+      longitudeE2: -4663,
+      timezone: "America/Sao_Paulo",
+    };
+    const file = lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, { resolvedWeatherCity: city });
+    const json = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(json.weatherLocationMode, "city");
+    assert.equal(json.weatherCity.label, "São Paulo, Brasil");
+    assert.equal(json.weatherCity.latitudeE2, -2355);
+    assert.equal(json.weatherCity.longitudeE2, -4663);
+    assert.equal(json.weatherCity.timezone, "America/Sao_Paulo");
+    assert.equal(json.weatherCityQuery, "São Paulo");
+    assert.equal(json.aiUsage, false);
+    const kept = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, {}),
+      "utf8",
+    ));
+    assert.equal(kept.weatherCity.latitudeE2, -2355);
+    assert.equal(kept.weatherLocationMode, "city");
+    assert.equal(lib.weatherCityPending(tmp, { weatherCity: "São Paulo" }), false);
+    assert.equal(lib.weatherCityPending(tmp, { weatherCity: "Rio" }), true);
+    fs.writeFileSync(path.join(tmp, "config.json"), JSON.stringify({
+      weatherLocationMode: "city",
+      weatherCity: { label: "Lisboa", latitudeE2: 3872, longitudeE2: -914 },
+    }));
+    const foreign = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "" }, {}),
+      "utf8",
+    ));
+    assert.equal(foreign.weatherCity.label, "Lisboa");
+    assert.equal(foreign.weatherLocationMode, "city");
+    lib.writeMuelleConfig(tmp, { weatherCity: "São Paulo" }, { resolvedWeatherCity: city });
+    const cleared = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "  " }, {}),
+      "utf8",
+    ));
+    assert.equal(cleared.weatherCity, undefined);
+    assert.equal(cleared.weatherCityQuery, undefined);
+    assert.equal(cleared.weatherLocationMode, "auto");
+    const rejected = JSON.parse(fs.readFileSync(
+      lib.writeMuelleConfig(tmp, { weatherCity: "Lugar" }, {
+        resolvedWeatherCity: { label: "Lugar", latitudeE2: 99999, longitudeE2: 0 },
+      }),
+      "utf8",
+    ));
+    assert.equal(rejected.weatherLocationMode, "auto");
+    assert.equal(rejected.weatherCity, undefined);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

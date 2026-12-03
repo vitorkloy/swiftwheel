@@ -90,8 +90,9 @@ function installDock(ctx) {
     runMuelleOnce(["--autostart", "off"], 4000);
   };
 
-  const writeConfig = () => {
+  const writeConfig = (resolvedWeatherCity) => {
     const extras = { language: typeof ctx.language === "function" ? ctx.language() : "" };
+    if (resolvedWeatherCity) extras.resolvedWeatherCity = resolvedWeatherCity;
     try {
       const file = lib.writeMuelleConfig(configDir(), settings(), extras);
       dockLog(`config ${file}`);
@@ -225,9 +226,12 @@ function installDock(ctx) {
       return;
     }
     writeConfig();
+    const query = lib.cleanCity(cfg.weatherCity);
+    const pending = lib.weatherCityPending(configDir(), cfg);
     if (!lib.helperChildAlive(helper)) {
       helper = null;
       startHelper();
+      if (pending && query) void resolveWeatherCity(query);
       return;
     }
     const reloaded = runMuelleOnce(["--reload"], 3000);
@@ -236,6 +240,27 @@ function installDock(ctx) {
         ? "muelle já activo — config recarregada"
         : `muelle já activo — --reload código ${reloaded}`,
     );
+    if (pending && query) void resolveWeatherCity(query);
+  };
+
+  const cityCache = new Map();
+  const resolveWeatherCity = async (query) => {
+    const key = query.toLowerCase();
+    let resolved = cityCache.get(key) || null;
+    if (!resolved) {
+      try {
+        resolved = await lib.geocodeWeatherCity(query);
+      } catch (err) {
+        dockLog(`cidade do clima (${err && err.message ? err.message : err})`);
+        return;
+      }
+      if (resolved) cityCache.set(key, resolved);
+    }
+    if (!resolved) return;
+    if (lib.cleanCity(settings().weatherCity).toLowerCase() !== key) return;
+    if (!writeConfig(resolved)) return;
+    if (!lib.helperChildAlive(helper)) return;
+    runMuelleOnce(["--reload"], 3000);
   };
 
   const attachPower = () => {

@@ -424,6 +424,14 @@
 /* ── Controls ───────────────────────────────────────────────────────────── */
 
 /* Todos partilham altura, raio, borda e tipografia. */
+.zs-shell .zs-city {
+  height: var(--zn-ctl); width: 168px; max-width: 42vw; padding-inline: var(--zn-3);
+  color: var(--zn-text); border: 1px solid var(--zn-line); border-radius: var(--zn-r-control);
+  background: transparent; font: 450 11.5px/1.2 var(--font-ui);
+}
+.zs-shell .zs-city::placeholder { color: var(--zn-text-3); }
+.zs-shell .zs-city:hover { border-color: var(--zn-line-strong); }
+
 .zs-shell .zs-btn {
   height: var(--zn-ctl); display: inline-flex; align-items: center; gap: var(--zn-2);
   padding-inline: var(--zn-3);

@@ -7,7 +7,7 @@ use muelle_core::bounce;
 use muelle_shell::{
     launcher, status,
     system::{animations_enabled, set_window_transitions},
-    tracker,
+    taskbar, tracker,
 };
 use windows::Win32::{
     Foundation::{HWND, RECT},
@@ -23,8 +23,8 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
-    SWITCHER_TIMER, SwitcherFollow,
+    App, HIDE_TIMER, LAST_FRONT, Outside, Role, START_GRACE, START_TIMER, SWITCHER_APPEAR,
+    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -308,6 +308,63 @@ impl App {
             eprintln!("muelle: Alt+Tab: {error:#}");
         }
         Ok(())
+    }
+
+    /// Start or Search came to the front, or the user pressed Win
+    /// (`HSHELL_TASKMAN`): keep an auto-hidden dock visible as an overlay.
+    ///
+    /// Do not reserve an AppBar strip. That call (`SHAppBarMessage`) shrinks
+    /// the work area and Windows then resizes maximized windows upward.
+    /// Do not require `GetForegroundWindow()` to already be Start: Win11 often
+    /// uncloaks the host first. `check_start_menu` waits `START_GRACE` so a
+    /// false-negative detector does not hide the dock the same frame.
+    pub(super) fn start_menu_opened(&mut self) -> Result<()> {
+        self.start_opened_at = Some(Instant::now());
+        // Start unhides an auto-hidden Shell_TrayWnd and drops its ghost.
+        taskbar::maintain_ghost();
+        if self.start_open {
+            return self.raise_over_shell();
+        }
+        self.start_open = true;
+        self.close_preview();
+        self.close_group_view();
+        // SAFETY: Timers on our own window.
+        unsafe {
+            SetTimer(Some(self.input), START_TIMER, SWITCHER_POLL_MS, None);
+            let _ = KillTimer(Some(self.input), HIDE_TIMER);
+        }
+        if !self.fullscreen {
+            self.slide.target = 0.0;
+            self.last_frame = Instant::now();
+        }
+        self.place_windows()?;
+        self.render()
+    }
+
+    pub(super) fn check_start_menu(&mut self) -> Result<()> {
+        // Explorer can restore the native bar a frame after Start opens.
+        taskbar::maintain_ghost();
+        if tracker::start_menu_open() || tracker::win_key_down() {
+            self.start_opened_at = Some(Instant::now());
+            return self.raise_over_shell();
+        }
+        if self
+            .start_opened_at
+            .is_some_and(|since| since.elapsed() < START_GRACE)
+        {
+            return Ok(());
+        }
+        self.start_open = false;
+        self.start_opened_at = None;
+        // SAFETY: Our own timer.
+        unsafe {
+            let _ = KillTimer(Some(self.input), START_TIMER);
+        }
+        self.hide_if_unused()
+    }
+
+    pub(super) fn raise_over_shell(&mut self) -> Result<()> {
+        self.place_windows()
     }
 
     pub(super) fn check_task_switcher(&mut self) -> Result<()> {

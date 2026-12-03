@@ -900,6 +900,97 @@ fn window_aumid(hwnd: HWND) -> Option<String> {
     (!aumid.is_empty()).then_some(aumid)
 }
 
+fn window_process_image(hwnd: HWND) -> Option<String> {
+    let mut pid = 0u32;
+    // SAFETY: Read-only process id of a live window; 0 is ignored.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    (pid != 0).then(|| process_image(pid)).flatten()
+}
+
+fn is_start_host_exe(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    name.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
+        || name.eq_ignore_ascii_case("SearchHost.exe")
+        || name.eq_ignore_ascii_case("ShellExperienceHost.exe")
+}
+
+fn is_start_aumid(aumid: &str) -> bool {
+    let lower = aumid.to_ascii_lowercase();
+    lower.contains("startmenuexperiencehost")
+        || lower.contains("searchapp")
+        || lower.contains("searchhost")
+        || lower.contains("shellexperiencehost")
+}
+
+fn is_visible_start(hwnd: HWND) -> bool {
+    // SAFETY: Read-only visibility of a live window handle.
+    unsafe { IsWindowVisible(hwnd).as_bool() && !is_cloaked(hwnd) }
+}
+
+/// Start, Search, or the Windows 10 launcher. Win11 Start often lives in a
+/// `Windows.UI.Core.CoreWindow` owned by StartMenuExperienceHost, or is
+/// identified only by its AppUserModelID.
+#[must_use]
+pub fn is_start_menu(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let class = class_name(hwnd);
+    if class == "ImmersiveLauncher" {
+        return true;
+    }
+    window_process_image(hwnd).is_some_and(|path| is_start_host_exe(&path))
+        || window_aumid(hwnd).is_some_and(|id| is_start_aumid(&id))
+}
+
+/// A visible, uncloaked Start/Search host, if one is on screen.
+/// Win11 Start often uncloaks without becoming `GetForegroundWindow`.
+#[must_use]
+pub fn start_menu_window() -> Option<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` points to the HWND passed by `start_menu_window`.
+        unsafe {
+            if is_start_menu(hwnd) && is_visible_start(hwnd) {
+                *(found.0 as *mut HWND) = hwnd;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut found = HWND(std::ptr::null_mut());
+    // SAFETY: The HWND pointer remains valid until EnumWindows returns.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut found as isize));
+    }
+    (!found.is_invalid()).then_some(found)
+}
+
+/// Left or right Windows key is held. Reveals an auto-hidden dock the moment
+/// Win is pressed, before Start's host window exists.
+#[must_use]
+pub fn win_key_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+    // SAFETY: Read-only keyboard state.
+    unsafe {
+        GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0 || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
+    }
+}
+
+/// Start or Search is on screen: the foreground window, or a visible host.
+#[must_use]
+pub fn start_menu_open() -> bool {
+    // SAFETY: Read-only query of the foreground window.
+    unsafe {
+        let front = GetForegroundWindow();
+        if is_start_menu(front) && is_visible_start(front) {
+            return true;
+        }
+    }
+    start_menu_window().is_some()
+}
+
 /// Requests a window to close gracefully by posting `WM_CLOSE`.
 /// Returns `true` if the message was successfully posted.
 ///
@@ -1350,6 +1441,17 @@ mod tests {
     }
 
     #[test]
+    fn start_host_exes_are_the_windows_shell_hosts() {
+        assert!(is_start_host_exe(
+            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+        ));
+        assert!(is_start_host_exe(r"C:\Windows\SystemApps\SearchHost.exe"));
+        assert!(is_start_host_exe(
+            r"C:\Windows\SystemApps\ShellExperienceHost.exe"
+        ));
+        assert!(!is_start_host_exe(r"C:\Windows\explorer.exe"));
+    }
+
     fn normalize_id_should_keep_packaged_app_ids_untouched() {
         let id = "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
         assert_eq!(normalize_id(id), id);

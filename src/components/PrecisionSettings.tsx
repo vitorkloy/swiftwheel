@@ -121,7 +121,8 @@ interface SettingItem {
   group: string;
   title: string;
   description?: string;
-  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note';
+  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note' | 'text';
+  placeholder?: string;
   enabled?: boolean;
   value?: string;
   min?: number;
@@ -199,7 +200,22 @@ const PT: Record<string, string> = {
   'Muelle dock: magnification and auto-hide.': 'Dock Muelle: magnificação e auto-hide.',
   'Muelle dock: magnification, auto-hide, and an optional top island.': 'Dock Muelle: magnificação, auto-hide e barra de menu nativa.',
   'Muelle dock: magnification, auto-hide, and the native top menu bar.': 'Dock Muelle: magnificação, auto-hide e barra de menu nativa.',
-  'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather and the mascot are on. Accessory battery stays off, as in Muelle. AI usage stays off.': 'Sempre embaixo, com os padrões do Muelle: ícones de 48 px, magnificação, ocultação inteligente e a barra de menu nativa em todos os monitores. Clima e mascote ligados. A bateria de acessórios continua desligada, como no Muelle. O uso de IA fica desligado.',
+  'Bottom dock only. Default is a compact 28 px icon, no top bar, no mascot and no weather. Those choices stay after a restart. The Win key shows an auto-hidden dock. Updates stay off. AI usage stays off.': 'Só a dock, embaixo. O padrão é ícone de 28 px, densidade compacta, sem barra do topo, sem mascote e sem clima. Essas escolhas ficam depois de reiniciar. A tecla Win mostra a dock em auto-ocultar. Atualizações ficam desligadas. O uso de IA fica desligado.',
+  Mascot: 'Mascote',
+  'Character on the dock. Off stays off, including after a restart.': 'Personagem na dock. Desligado, fica desligado, inclusive depois de reiniciar.',
+  Weather: 'Clima',
+  'Weather card. Off stays off, including after a restart.': 'Cartão do clima. Desligado, fica desligado, inclusive depois de reiniciar.',
+  'Dock density': 'Densidade da dock',
+  'Space between icons. Compact is the default and stays after a restart.': 'Espaço entre os ícones. Compacta é o padrão e fica depois de reiniciar.',
+  Compact: 'Compacta',
+  Spacious: 'Espaçosa',
+  'Top menu bar': 'Barra de menu do topo',
+  'Clock, network, volume and battery on the native menu bar. Off stays off, including after a restart.': 'Relógio, rede, volume e bateria na barra de menu nativa. Desligada, fica desligada, inclusive depois de reiniciar.',
+  'Menu bar on every display': 'Barra em todos os monitores',
+  'Off keeps the top bar on the primary display only.': 'Desligada, a barra fica só no monitor principal.',
+  'Weather city': 'Cidade do clima',
+  'City on the menu bar weather widget. Leave it empty for automatic location.': 'Cidade no clima da barra. Vazio usa a localização automática.',
+  'City name': 'Nome da cidade',
   'Enable Dock': 'Ligar a Dock',
   'Starts Muelle and hides the Windows taskbar. Off quits Muelle and restores the taskbar.': 'Inicia o Muelle e esconde a barra do Windows. Desligada, o Muelle encerra e a barra volta.',
   'Width of each Dock icon.': 'Largura de cada ícone da Dock.',
@@ -1086,10 +1102,57 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           kind: 'bool', enabled: dock.autoHide,
           onToggle: () => updateDock({ autoHide: !dock.autoHide }),
         },
+        {
+          key: 'dock-density', group: 'Dock', title: 'Dock density',
+          description: 'Space between icons. Compact is the default and stays after a restart.',
+          kind: 'segmented',
+          current: dock.dockDensity === 'normal' || dock.dockDensity === 'spacious' ? dock.dockDensity : 'compact',
+          choices: [
+            { value: 'compact', label: 'Compact' },
+            { value: 'normal', label: 'Normal' },
+            { value: 'spacious', label: 'Spacious' },
+          ],
+          onChange: (value) => updateDock({
+            dockDensity: value === 'normal' || value === 'spacious' ? value : 'compact',
+          }),
+        },
+        {
+          key: 'dock-mascot', group: 'Dock', title: 'Mascot',
+          description: 'Character on the dock. Off stays off, including after a restart.',
+          kind: 'bool', enabled: dock.mascot === true,
+          onToggle: () => {
+            const next = dock.mascot !== true;
+            updateDock({ mascot: next, mascotAlwaysVisible: next });
+          },
+        },
+        {
+          key: 'dock-weather', group: 'Dock', title: 'Weather',
+          description: 'Weather card. Off stays off, including after a restart.',
+          kind: 'bool', enabled: dock.weather === true,
+          onToggle: () => updateDock({ weather: dock.weather !== true }),
+        },
+        {
+          key: 'dock-menubar', group: 'Dock', title: 'Top menu bar',
+          description: 'Clock, network, volume and battery on the native menu bar. Off stays off, including after a restart.',
+          kind: 'bool', enabled: dock.menuBar === true,
+          onToggle: () => updateDock({ menuBar: dock.menuBar !== true }),
+        },
+        ...(dock.menuBar === true ? [{
+          key: 'dock-menubar-displays', group: 'Dock', title: 'Menu bar on every display',
+          description: 'Off keeps the top bar on the primary display only.',
+          kind: 'bool' as const, enabled: dock.menuBarAllDisplays !== false,
+          onToggle: () => updateDock({ menuBarAllDisplays: dock.menuBarAllDisplays === false }),
+        }] : []),
         range('dock-delay', 'Dock', 'Auto-hide delay', 'How long the Dock stays after the pointer leaves. Mapped to Muelle speed (fast / normal / smooth).',
           dock.autoHideDelayMs, 0, 800, (value) => updateDock({ autoHideDelayMs: value }), (value) => `${Math.round(value)} ms`, 10),
+        ...(dock.weather === true ? [{
+          key: 'dock-city', group: 'Dock', title: 'Weather city',
+          description: 'City on the menu bar weather widget. Leave it empty for automatic location.',
+          kind: 'text' as const, value: dock.weatherCity || '', placeholder: 'City name',
+          onChange: (value: number | string) => updateDock({ weatherCity: String(value) }),
+        }] : []),
         {
-          key: 'dock-note', group: 'Dock', title: 'Always at the bottom, with Muelle defaults: 48 px icons, magnification, intelligent hide, and the native menu bar on every display. Weather and the mascot are on. Accessory battery stays off, as in Muelle. AI usage stays off.',
+          key: 'dock-note', group: 'Dock', title: 'Bottom dock only. Default is a compact 28 px icon, no top bar, no mascot and no weather. Those choices stay after a restart. The Win key shows an auto-hidden dock. Updates stay off. AI usage stays off.',
           kind: 'note',
         },
       ],
@@ -1667,6 +1730,23 @@ function SettingRow({ item, tr, locked }: { item: SettingItem; tr: (text?: strin
             {ActionIcon && <ActionIcon size={14} strokeWidth={1.9} />}
             {tr(item.actionLabel)}
           </button>
+        )}
+
+        {item.kind === 'text' && (
+          <input
+            key={item.value}
+            className="zs-city"
+            type="text"
+            defaultValue={item.value}
+            placeholder={item.placeholder ? tr(item.placeholder) : undefined}
+            aria-labelledby={`${item.key}-label`}
+            maxLength={80}
+            spellCheck={false}
+            onBlur={(event) => item.onChange?.(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
         )}
       </div>
 

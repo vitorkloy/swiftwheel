@@ -135,6 +135,10 @@ pub struct Config {
     pub weather_location_mode: WeatherLocationMode,
     /// An explicit city never replaces the cached Windows location.
     pub weather_city: Option<WeatherCity>,
+    /// The city name typed in SwiftWheel. Kept so clearing that field removes
+    /// `weather_city` even after this process rewrites `config.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_city_query: Option<String>,
     /// The dot under apps that have windows open.
     pub show_indicators: bool,
     /// The section of recently used apps that are not pinned.
@@ -582,6 +586,7 @@ impl Default for Config {
             weather_auto_city: None,
             weather_location_mode: WeatherLocationMode::Auto,
             weather_city: None,
+            weather_city_query: None,
             show_indicators: true,
             show_recents: true,
             bounce_on_open: true,

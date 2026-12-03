@@ -405,6 +405,7 @@ impl Companion {
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
+                super::present_window(hwnd);
                 Ok(view)
             }
             Err(error) => {

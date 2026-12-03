@@ -154,12 +154,18 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
 
 - Ligar o módulo: grava `%APPDATA%\SwiftWheel\muelle\config.json` (via
   `MUELLE_CONFIG_DIR`, sem partilhar `%APPDATA%\Muelle`) e arranca `muelle.exe`.
-  O JSON segue `Config::default()` do upstream (ícone 48, magnificação,
-  `smartHide`, densidade normal, `dockEdgeGap` 8, menuBar nativa em todos os
-  monitores, clima, mascote Santa sempre visível). A única funcionalidade
-  forçada em sentido contrário é `aiUsage: false`: o monitor de uso não é
-  criado e `usage/auth.rs` não lê sessões de outros apps. O SwiftWheel também
-  não chama `muelle --usage-worker`.
+  O padrão gravado é dock compacta (ícone 28, `dockDensity: compact`,
+  magnificação, `smartHide`, `dockEdgeGap` 8), sem menuBar, sem mascote e
+  sem clima. `iconSize`, `magnifiedSize` (quando definido), `dockDensity`,
+  `menuBar`, `menuBarAllDisplays`, `mascot`, `mascotAlwaysVisible` e
+  `weather` seguem o config-v2: um valor já gravado não é reposto no
+  arranque. O clima, se ligado, fica na menuBar quando ela está ligada; a
+  cidade (`weatherCity`) é geocodificada no processo Electron e gravada como
+  `weatherLocationMode: city`. `checkUpdates` e `autoUpdate` ficam `false`.
+  `aiUsage` fica `false`: o monitor de uso não é criado e `usage/auth.rs` não
+  lê sessões de outros apps. O SwiftWheel também não chama
+  `muelle --usage-worker`. Com auto-ocultar, a tecla Win volta a mostrar a
+  dock (`HSHELL_TASKMAN`, graça de 450 ms).
 - Desligar / sair: `muelle --quit` e `muelle --restore`.
 - Se o processo morrer: restaura a barra, desliga o módulo e avisa (toast).
 - A dock fica sempre embaixo (`dockPosition: bottom`). `iconSize`, auto-hide
@@ -171,7 +177,7 @@ O helper C# `vor-dock` foi trocado pelo [Muelle](https://github.com/crafter-stat
   desligada: no upstream também é opt-in.
 - Lift em px e “monitor follow-mouse” não existem no Muelle — saíram das
   Definições. Posição esquerda/direita também. Um preset já gravado com
-  40 px, sem magnificação e auto-hide a 150 ms volta ao default do Muelle.
+  40 px, sem magnificação e auto-hide a 150 ms volta ao default atual (ícone 28).
 
 O módulo nasce **desligado**: esconder a barra do Windows é opt-in, para um
 update não tirar a taskbar de quem já usa o SwiftWheel.
