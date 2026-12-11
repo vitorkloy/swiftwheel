@@ -1014,8 +1014,14 @@ export default function App() {
               ...(finalData.config.preview || {}),
             },
             modules: {
-              ...DEFAULT_UI_CONFIG.modules,
-              ...(finalData.config.modules || {}),
+              radial: typeof finalData.config.modules?.radial === "boolean" ? finalData.config.modules.radial : true,
+              shiftdrop: typeof finalData.config.modules?.shiftdrop === "boolean" ? finalData.config.modules.shiftdrop : true,
+              capture: typeof finalData.config.modules?.capture === "boolean"
+                ? finalData.config.modules.capture
+                : finalData.config.screenshot?.enabled !== false,
+              preview: typeof finalData.config.modules?.preview === "boolean"
+                ? finalData.config.modules.preview
+                : finalData.config.preview?.enabled !== false,
             },
             notifications: {
               ...DEFAULT_UI_CONFIG.notifications,

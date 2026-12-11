@@ -37,15 +37,23 @@ async function appShots(theme, accent) {
   const w = make(1100, 760);
   await w.loadFile(path.join(__dirname, "app.html"), { query: { theme, accent, view: "settings" } });
   await sleep(700);
-  const names = ["geral", "ativacao", "aparencia", "capturas", "workspaces", "avancado"];
-  for (let i = 0; i < names.length; i += 1) {
-    await w.webContents.executeJavaScript(`document.querySelectorAll('.zs-nav button')[${i}].click()`);
+  const pages = [
+    ["general", "geral"],
+    ["appearance", "aparencia"],
+    ["notifications", "notificacoes"],
+    ["app-wheel", "roda-apps"],
+    ["file-wheel", "roda-arquivos"],
+    ["capture", "capturas"],
+    ["preview", "previa"],
+    ["spaces", "workspaces"],
+    ["advanced", "avancado"],
+  ];
+  for (const [section, name] of pages) {
+    await w.webContents.executeJavaScript(`document.querySelector('.zs-nav button[data-section="${section}"]').click()`);
     await sleep(450);
-    if (names[i] === "aparencia") await w.webContents.executeJavaScript("(document.querySelector('.zs-fold')||{click(){}}).click()");
-    await sleep(250);
-    await shoot(`settings-${names[i]}`, w, theme);
+    await shoot(`settings-${name}`, w, theme);
   }
-  await w.webContents.executeJavaScript("document.querySelectorAll('.zs-nav button')[4].click()");
+  await w.webContents.executeJavaScript(`document.querySelector('.zs-nav button[data-section="spaces"]').click()`);
   await sleep(450);
   await w.webContents.executeJavaScript("(document.querySelector('.zs-ws-card:not(.is-new)')||{click(){}}).click()");
   await sleep(500);

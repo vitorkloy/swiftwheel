@@ -38,7 +38,6 @@ import {
   Power,
   SunMoon,
   RefreshCw,
-  Disc3,
   LayoutGrid,
   Sparkles,
   Image as ImageIcon,
@@ -62,8 +61,9 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   About: Info, 'App wheel': CircleDot, Behavior: Hand, Capture: Camera, Data: Database, Preview: Eye,
   'File wheel': FileImage, Format: ImageIcon, Language: Languages, Performance: Gauge,
   Protection: Shield, Shortcuts: Keyboard, Startup: Power, Theme: SunMoon, Updates: RefreshCw,
-  Wheel: Disc3, Workspaces: SquareStack, 'Your workspaces': LayoutGrid, Presence: Sparkles,
+  Workspaces: SquareStack, 'Your workspaces': LayoutGrid, Presence: Sparkles,
   Modules: Layers, Notifications: Bell, Sounds: Volume2, Events: Bell,
+  Activation: Mouse, Visual: Palette, 'App / system': Settings, ShiftDrop: FileImage,
 };
 import type {
   AppItem,
@@ -103,7 +103,32 @@ interface PrecisionSettingsProps {
   isPage?: boolean;
 }
 
-type SectionId = 'general' | 'trigger' | 'appearance' | 'capture' | 'preview' | 'notifications' | 'spaces' | 'advanced';
+type SectionId =
+  | 'general'
+  | 'appearance'
+  | 'notifications'
+  | 'app-wheel'
+  | 'file-wheel'
+  | 'capture'
+  | 'preview'
+  | 'spaces'
+  | 'advanced';
+
+type NavGroupId = 'app' | 'modules' | 'system';
+
+interface SettingsSection {
+  id: SectionId;
+  label: string;
+  caption: string;
+  icon: LucideIcon;
+}
+
+interface SettingsNavGroup {
+  id: NavGroupId;
+  label: string;
+  collapsible: boolean;
+  sections: SettingsSection[];
+}
 
 /** O modal fica reservado ao que não cabe numa linha: listas longas, gravação e edição. */
 type Editor =
@@ -118,7 +143,8 @@ interface SettingItem {
   group: string;
   title: string;
   description?: string;
-  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note';
+  kind: 'bool' | 'range' | 'segmented' | 'open' | 'action' | 'color' | 'note' | 'module';
+  icon?: LucideIcon;
   enabled?: boolean;
   value?: string;
   min?: number;
@@ -148,16 +174,57 @@ interface SettingItem {
  * rato, paleta, pilha de janelas, escudo) em vez do ícone abstrato de painel Windows/web.
  * Monocromáticos — a cor fica reservada ao que é ação ou estado, nunca à navegação.
  */
-const SECTIONS: Array<{ id: SectionId; label: string; caption: string; icon: LucideIcon }> = [
-  { id: 'general', label: 'General', caption: 'Core SwiftWheel behavior.', icon: Settings },
-  { id: 'trigger', label: 'Activation', caption: 'How and where the wheel appears.', icon: Mouse },
-  { id: 'appearance', label: 'Appearance', caption: 'Shape, presence, and theme.', icon: Palette },
-  { id: 'capture', label: 'Screenshots', caption: 'Freeze, mark, and keep a capture.', icon: Camera },
-  { id: 'preview', label: 'Preview', caption: 'Instant file preview with Space.', icon: Eye },
-  { id: 'notifications', label: 'Notifications', caption: 'Which alerts and sounds to keep.', icon: Bell },
-  { id: 'spaces', label: 'Workspaces', caption: 'Contexts and their shortcuts.', icon: SquareStack },
-  { id: 'advanced', label: 'Advanced', caption: 'Performance, protection, and data.', icon: Shield },
+const NAV_GROUPS: SettingsNavGroup[] = [
+  {
+    id: 'app',
+    label: 'App',
+    collapsible: false,
+    sections: [
+      { id: 'general', label: 'General', caption: 'Language, startup, and modules.', icon: Settings },
+      { id: 'appearance', label: 'Appearance', caption: 'Theme, accent, and surfaces.', icon: Palette },
+      { id: 'notifications', label: 'Notifications', caption: 'Which alerts and sounds to keep.', icon: Bell },
+    ],
+  },
+  {
+    id: 'modules',
+    label: 'Modules',
+    collapsible: true,
+    sections: [
+      { id: 'app-wheel', label: 'App wheel', caption: 'Shortcut, look, and behavior of the launcher.', icon: CircleDot },
+      { id: 'file-wheel', label: 'File wheel', caption: 'Keys, timing, and look while dragging a file.', icon: FileImage },
+      { id: 'capture', label: 'Screenshots', caption: 'Freeze, mark, and keep a capture.', icon: Camera },
+      { id: 'preview', label: 'Preview', caption: 'Instant file preview with Space.', icon: Eye },
+      { id: 'spaces', label: 'Workspaces', caption: 'Contexts and their shortcuts.', icon: SquareStack },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'System',
+    collapsible: true,
+    sections: [
+      { id: 'advanced', label: 'Advanced', caption: 'Updates, version, and your data.', icon: Shield },
+    ],
+  },
 ];
+
+/** Ordem visual da sidebar: teclado, voltar e avançar percorrem esta lista. */
+const SECTIONS: SettingsSection[] = NAV_GROUPS.flatMap((group) => group.sections);
+
+const NAV_COLLAPSE_KEY = 'swiftwheel.settings.navCollapsed';
+
+function readNavCollapsed(): Record<'modules' | 'system', boolean> {
+  try {
+    const raw = localStorage.getItem(NAV_COLLAPSE_KEY);
+    const parsed = raw ? JSON.parse(raw) as Partial<Record<'modules' | 'system', boolean>> : {};
+    return { modules: parsed.modules === true, system: parsed.system === true };
+  } catch {
+    return { modules: false, system: false };
+  }
+}
+
+function writeNavCollapsed(value: Record<'modules' | 'system', boolean>) {
+  try { localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify(value)); } catch { /* ignore */ }
+}
 
 const PT: Record<string, string> = {
   Settings: 'Definições',
@@ -169,10 +236,19 @@ const PT: Record<string, string> = {
   Version: 'Versão',
   SwiftWheel: 'SwiftWheel',
   'Core SwiftWheel behavior.': 'Comportamento central do SwiftWheel.',
+  'Language, startup, and modules.': 'Idioma, arranque e módulos.',
   Activation: 'Ativação',
   'How and where the wheel appears.': 'Como e onde a roda aparece.',
+  'Shortcut, look, and behavior of the launcher.': 'Atalho, visual e comportamento do launcher.',
+  'Keys, timing, and look while dragging a file.': 'Teclas, tempo e visual ao arrastar um arquivo.',
   Appearance: 'Aparência',
   'Shape, presence, and theme.': 'Forma, presença e tema.',
+  'Theme, accent, and surfaces.': 'Tema, destaque e superfícies.',
+  System: 'Sistema',
+  App: 'App',
+  Visual: 'Visual',
+  'App / system': 'App / sistema',
+  ShiftDrop: 'ShiftDrop',
   Screenshots: 'Captura de tela',
   'Freeze, mark, and keep a capture.': 'Congela, marca e guarda uma captura.',
   Preview: 'Pré-visualização',
@@ -216,18 +292,14 @@ const PT: Record<string, string> = {
   'A plim when ShiftDrop finishes.': 'Um plim quando o ShiftDrop termina.',
   Off: 'Desligada',
   Events: 'Eventos',
-  'Enable Capture': 'Ativar captura',
-  'Off keeps Print Screen with Windows and drops the overlay process.': 'Desligado, o Print Screen fica com o Windows e o overlay não roda.',
-  'Enable Preview': 'Ativar pré-visualização',
-  'Space on a selected file in Explorer or on the desktop opens a preview. Off keeps Space with Windows.': 'Espaço com um arquivo selecionado no Explorer ou na área de trabalho abre a prévia. Desligado, o Espaço fica com o Windows.',
   'Preview shortcut': 'Atalho da prévia',
-  'Default is Space. Not captured while renaming a file or typing in Explorer search.': 'O padrão é Espaço. Não é capturado ao renomear um arquivo ou digitar na busca do Explorer.',
-  'Windows Explorer and desktop only. Other apps keep the shortcut.': 'Só no Explorer e na área de trabalho. Os outros aplicativos continuam com o atalho.',
+  'Default is Space, only in Explorer and on the desktop. Other apps keep the shortcut. Not captured while renaming a file or typing in Explorer search.': 'O padrão é Espaço, só no Explorer e na área de trabalho. Os outros aplicativos continuam com o atalho. Não é capturado ao renomear um arquivo ou digitar na busca do Explorer.',
   'Record a Space-based shortcut for Explorer. Other apps are never captured.': 'Grave um atalho com Espaço para o Explorer. Os outros aplicativos nunca são capturados.',
   Workspaces: 'Espaços',
   'Contexts and their shortcuts.': 'Contextos e os seus atalhos.',
   Advanced: 'Avançado',
   'Performance, protection, and data.': 'Desempenho, proteção e dados.',
+  'Updates, version, and your data.': 'Atualizações, versão e dados.',
   'Selection shortcut': 'Atalho de seleção',
   'Opens the freeze frame. Default is Print Screen.': 'Abre o ecrã congelado. O padrão é Print Screen.',
   'Full screen shortcut': 'Atalho de tela cheia',
@@ -241,14 +313,12 @@ const PT: Record<string, string> = {
   'Compression for JPEG and WebP.': 'Compressão de JPEG e WebP.',
   'Copy after selection': 'Copiar depois de selecionar',
   'Put the selected area on the clipboard as soon as you release the pointer.': 'Põe a área selecionada no clipboard assim que solta o ponteiro.',
-  'Show notifications': 'Mostrar notificações',
-  'A system notification after copying or saving.': 'Uma notificação do sistema depois de copiar ou guardar.',
   'Remember the last area': 'Lembrar a última área',
   'Reopen the previous rectangle on the same display.': 'Reabre o retângulo anterior no mesmo monitor.',
   'Include the pointer': 'Incluir o ponteiro',
   'Draws the mouse pointer on a selection capture.': 'Desenha o ponteiro do rato numa captura com seleção.',
   'Save folder': 'Pasta de destino',
-  'Pictures / Screenshots when this stays empty.': 'Imagens / Capturas de Tela enquanto isto estiver vazio.',
+  'Pictures/Capturas de Tela when this stays empty.': 'Imagens/Capturas de Tela enquanto isto estiver vazio.',
   Choose: 'Escolher',
   'Capture now': 'Capturar agora',
   'Freeze this screen and drag a region.': 'Congela este ecrã e arrasta uma região.',
@@ -265,9 +335,7 @@ const PT: Record<string, string> = {
   Picker: 'Roda',
   Keys: 'Teclas',
   'App wheel': 'Roda de apps',
-  'Middle button (Wheel), in Click or Hold, plus Alt+Z.': 'Botão do meio (Roda), em Clique ou Segurar, mais Alt+Z.',
   'File wheel': 'Roda de arquivos',
-  'Drag a file more than 12 px and hold Shift, Ctrl, or Alt. Those keys alone do not open the app wheel.': 'Arraste um arquivo mais de 12 px e mantenha Shift, Ctrl ou Alt. Essas teclas sozinhas não abrem a roda de apps.',
   'Hold to open': 'Tempo para abrir',
   'How long to hold Shift, Ctrl or Alt while dragging before the file wheel opens. A ring fills at the cursor; release cancels.': 'Quanto tempo segurar Shift, Ctrl ou Alt ao arrastar antes da roda abrir. Um anel enche no cursor; soltar cancela.',
   Keyboard: 'Teclado',
@@ -307,7 +375,7 @@ const PT: Record<string, string> = {
   'Accent color': 'Cor de destaque',
   'Hovered target, selected controls, ShiftDrop and progress. White follows the theme.': 'Item apontado, controles selecionados, ShiftDrop e progresso. Branco segue o tema.',
   'Glass effect': 'Efeito vidro',
-  'Translucent wheel and ShiftDrop surfaces. Off keeps every surface solid.': 'Roda e janelas do ShiftDrop translúcidas. Desligado, tudo fica sólido.',
+  'Translucent settings, title bar and ShiftDrop surfaces. Off keeps those surfaces solid.': 'Definições, barra de título e superfícies do ShiftDrop translúcidas. Desligado, essas superfícies ficam sólidas.',
   'Settings window, title bar and the ShiftDrop wheel and windows. The app wheel stays a dark overlay.': 'Janela de definições, barra de título, roda e janelas do ShiftDrop. A roda de apps continua escura sobre a tela.',
   'Color used by the target under the pointer.': 'Cor do alvo sob o ponteiro.',
   Targeting: 'Mira',
@@ -316,8 +384,22 @@ const PT: Record<string, string> = {
   'Persistent labels': 'Rótulos persistentes',
   'Keep every target name visible.': 'Mantém o nome de cada alvo visível.',
   Presence: 'Presença',
-  'Wheel opacity': 'Opacidade da roda',
-  'Make the interface more solid or subtle.': 'Deixa a interface mais sólida ou mais subtil.',
+  'Surface opacity': 'Opacidade das superfícies',
+  'How solid the settings window, title bar and ShiftDrop surfaces are.': 'Quão sólidas ficam a janela de definições, a barra de título e as superfícies do ShiftDrop.',
+  'Precision mode': 'Modo precisão',
+  'Prioritize immediate response and reduce visual effects.': 'Prioriza a resposta imediata e reduz efeitos visuais.',
+  'Fullscreen protection': 'Proteção em tela cheia',
+  'Prevent accidental openings during games and videos.': 'Evita aberturas acidentais em jogos e vídeos.',
+  Scope: 'Alcance',
+  'All fullscreen apps or only a selected list.': 'Todos os apps em tela cheia ou só uma lista.',
+  All: 'Todos',
+  List: 'Lista',
+  'Detect games automatically': 'Detectar jogos automaticamente',
+  'Uses game-store folders and engine files; protection still applies only in fullscreen.': 'Usa pastas de lojas e arquivos de engine; a proteção continua só em tela cheia.',
+  'Protected applications': 'Aplicativos protegidos',
+  'Choose installed applications visually. No executable names required.': 'Escolha aplicativos instalados visualmente. Sem nomes de executável.',
+  'Edit list': 'Editar lista',
+  'Choose apps': 'Escolher apps',
   'Background dimming': 'Escurecimento do fundo',
   'How much the rest of the screen recedes.': 'Quanto o resto do ecrã recua.',
   'Your workspaces': 'Os seus espaços',
@@ -344,9 +426,9 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
   onReset,
 }) => {
   const [sectionId, setSectionId] = useState<SectionId>('general');
-  /** Uma secção do acordeão de cada vez. `null` = as duas fechadas. */
-  const [openFold, setOpenFold] = useState<string | null>(null);
+  const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [narrowNav, setNarrowNav] = useState(false);
   const [editor, setEditor] = useState<Editor>(null);
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -521,23 +603,57 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
     if (!isOpen) return;
 
     const toggleSidebar = () => setIsSidebarCollapsed((collapsed) => !collapsed);
-    const navigate = (event: Event) => {
-      const direction = (event as CustomEvent<'back' | 'forward'>).detail;
+    const go = (direction: 'back' | 'forward') => {
       setQuery('');
       setSectionId((current) => {
         const currentIndex = SECTIONS.findIndex((section) => section.id === current);
         const delta = direction === 'back' ? -1 : 1;
-        return SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, currentIndex + delta))].id;
+        const next = SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, currentIndex + delta))].id;
+        return next;
       });
+    };
+    const navigate = (event: Event) => {
+      const direction = (event as CustomEvent<'back' | 'forward'>).detail;
+      if (direction === 'back' || direction === 'forward') go(direction);
+    };
+    const onMouseNav = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      if (event.type === 'auxclick') return;
+      go(event.button === 3 ? 'back' : 'forward');
     };
 
     window.addEventListener('zenith-settings-toggle-sidebar', toggleSidebar);
     window.addEventListener('zenith-settings-navigation', navigate);
+    window.addEventListener('mouseup', onMouseNav);
+    window.addEventListener('auxclick', onMouseNav);
     return () => {
       window.removeEventListener('zenith-settings-toggle-sidebar', toggleSidebar);
       window.removeEventListener('zenith-settings-navigation', navigate);
+      window.removeEventListener('mouseup', onMouseNav);
+      window.removeEventListener('auxclick', onMouseNav);
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const apply = () => setNarrowNav(media.matches);
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
+
+  /** O grupo da aba ativa abre sozinho, mesmo que o utilizador o tenha fechado antes. */
+  useEffect(() => {
+    const owner = NAV_GROUPS.find((group) => group.collapsible && group.sections.some((section) => section.id === sectionId));
+    if (!owner || (owner.id !== 'modules' && owner.id !== 'system')) return;
+    setNavCollapsed((current) => {
+      if (!current[owner.id]) return current;
+      const next = { ...current, [owner.id]: false };
+      writeNavCollapsed(next);
+      return next;
+    });
+  }, [sectionId]);
 
   /**
    * A tecla pertence a POSICAO, nao ao workspace.
@@ -663,21 +779,13 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
   const modules: ModulePrefs = { ...DEFAULT_MODULES, ...config.modules };
   const notifications: NotificationPrefs = { ...DEFAULT_NOTIFICATIONS, ...config.notifications };
   const sounds: SoundPrefs = { ...DEFAULT_SOUNDS, ...config.sounds };
-  const updatePreview = useCallback((patch: Partial<PreviewSettings>) => {
-    setConfig((current) => {
-      const preview = { ...DEFAULT_PREVIEW, ...current.preview, ...patch };
-      const nextModules = { ...DEFAULT_MODULES, ...current.modules };
-      if (typeof patch.enabled === 'boolean') nextModules.preview = patch.enabled;
-      return { ...current, preview, modules: nextModules };
-    });
-  }, [setConfig]);
   const updateModules = useCallback((patch: Partial<ModulePrefs>) => {
     setConfig((current) => {
       const next = { ...DEFAULT_MODULES, ...current.modules, ...patch };
       return {
         ...current,
         modules: next,
-        screenshot: { ...DEFAULT_SCREENSHOT, ...current.screenshot, enabled: next.capture },
+        screenshot: { ...DEFAULT_SCREENSHOT, ...current.screenshot, enabled: next.capture, showToasts: true },
         preview: { ...DEFAULT_PREVIEW, ...current.preview, enabled: next.preview },
         enableMouseTrigger: next.radial ? (typeof current.enableMouseTrigger === 'boolean' ? current.enableMouseTrigger : true) : current.enableMouseTrigger,
       };
@@ -697,9 +805,15 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
   }, [setConfig]);
   const updateShot = useCallback((patch: Partial<ScreenshotSettings>) => {
     setConfig((current) => {
-      const screenshot = { ...DEFAULT_SCREENSHOT, ...current.screenshot, ...patch };
       const nextModules = { ...DEFAULT_MODULES, ...current.modules };
       if (typeof patch.enabled === 'boolean') nextModules.capture = patch.enabled;
+      const screenshot = {
+        ...DEFAULT_SCREENSHOT,
+        ...current.screenshot,
+        ...patch,
+        enabled: nextModules.capture,
+        showToasts: true,
+      };
       return { ...current, screenshot, modules: nextModules };
     });
   }, [setConfig]);
@@ -720,11 +834,6 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
 
     return {
       general: [
-        {
-          key: 'version', group: 'About', title: 'Version',
-          description: appVersion ? `SwiftWheel ${appVersion}` : 'SwiftWheel',
-          kind: 'note',
-        },
         {
           key: 'language', group: 'Language', title: 'Language',
           description: 'English, Português (Brasil), or the Windows language.',
@@ -754,54 +863,50 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         {
           key: 'mod-radial', group: 'Modules', title: 'App wheel module',
           description: 'Middle-button launcher and the global shortcut.',
-          kind: 'bool', enabled: modules.radial,
+          kind: 'module', icon: CircleDot, enabled: modules.radial,
+          value: config.globalShortcut,
           onToggle: () => updateModules({ radial: !modules.radial }),
+          onOpen: () => { setSectionId('app-wheel'); setQuery(''); },
         },
         {
           key: 'mod-shiftdrop', group: 'Modules', title: 'File wheel module',
           description: 'ShiftDrop conversions and tools while dragging a file.',
-          kind: 'bool', enabled: modules.shiftdrop,
+          kind: 'module', icon: FileImage, enabled: modules.shiftdrop,
+          value: `${(config.fileWheelKeys?.convert ?? 'shift').toUpperCase()} · ${(config.fileWheelKeys?.tools ?? 'ctrl').toUpperCase()} · ${(config.fileWheelKeys?.actions ?? 'alt').toUpperCase()}`,
           onToggle: () => updateModules({ shiftdrop: !modules.shiftdrop }),
+          onOpen: () => { setSectionId('file-wheel'); setQuery(''); },
         },
         {
           key: 'mod-capture', group: 'Modules', title: 'Capture module',
           description: 'Print Screen overlay, annotations and OCR.',
-          kind: 'bool', enabled: modules.capture,
+          kind: 'module', icon: Camera, enabled: modules.capture,
+          value: shot.shortcutRegion,
           onToggle: () => updateModules({ capture: !modules.capture }),
+          onOpen: () => { setSectionId('capture'); setQuery(''); },
         },
         {
           key: 'mod-preview', group: 'Modules', title: 'Preview module',
           description: 'Space in Explorer opens a QuickLook-style window.',
-          kind: 'bool', enabled: modules.preview,
+          kind: 'module', icon: Eye, enabled: modules.preview,
+          value: preview.shortcut,
           onToggle: () => updateModules({ preview: !modules.preview }),
-        },
-        {
-          key: 'workspaceSwitchMode', group: 'Workspaces', title: 'Workspace switching',
-          description: 'Use the visual wheel picker or number keys.',
-          kind: 'segmented', current: config.workspaceSwitchMode ?? 'picker',
-          choices: [{ value: 'picker', label: 'Picker' }, { value: 'hotkeys', label: 'Keys' }],
-          onChange: (value) => update('workspaceSwitchMode', value as UIConfig['workspaceSwitchMode']),
+          onOpen: () => { setSectionId('preview'); setQuery(''); },
         },
       ],
-      trigger: [
+      'app-wheel': [
         {
-          key: 'app-wheel-note', group: 'App wheel', title: 'App wheel',
-          description: 'Middle button (Wheel), in Click or Hold, plus Alt+Z.',
-          kind: 'note',
-        },
-        {
-          key: 'shortcut', group: 'App wheel', title: 'Global shortcut',
+          key: 'shortcut', group: 'Activation', title: 'Global shortcut',
           description: 'Open the wheel over any application.',
           kind: 'open', value: config.globalShortcut, onOpen: () => setEditor({ kind: 'shortcut' }),
         },
         {
-          key: 'mouse', group: 'App wheel', title: 'Mouse trigger',
+          key: 'mouse', group: 'Activation', title: 'Mouse trigger',
           description: 'Open SwiftWheel with a mouse button instead of the keyboard.',
           kind: 'bool', enabled: config.enableMouseTrigger,
           onToggle: () => update('enableMouseTrigger', !config.enableMouseTrigger),
         },
         {
-          key: 'mouseButton', group: 'App wheel', title: 'Trigger button',
+          key: 'mouseButton', group: 'Activation', title: 'Trigger button',
           description: 'Side buttons are usually free; left and right stay with Windows.',
           kind: 'segmented', current: config.mouseTriggerButton ?? 'middle',
           choices: [
@@ -812,81 +917,22 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           onChange: (value) => update('mouseTriggerButton', value as UIConfig['mouseTriggerButton']),
         },
         {
-          key: 'mouseMode', group: 'App wheel', title: 'Gesture behavior',
+          key: 'mouseMode', group: 'Activation', title: 'Gesture behavior',
           description: 'Click keeps the wheel open; hold runs the selection on release.',
           kind: 'segmented', current: config.mouseTriggerMode ?? 'click',
           choices: [{ value: 'click', label: 'Click' }, { value: 'hold', label: 'Hold' }],
           onChange: (value) => update('mouseTriggerMode', value as UIConfig['mouseTriggerMode']),
         },
-        range('threshold', 'App wheel', 'Activation zone', 'Cursor distance required to confirm a target.',
+        range('threshold', 'Activation', 'Activation zone', 'Cursor distance required to confirm a target.',
           config.activationThreshold, 20, 120, (value) => update('activationThreshold', value), (value) => `${Math.round(value)} px`),
-        {
-          key: 'file-wheel-note', group: 'File wheel', title: 'File wheel',
-          description: 'Drag a file more than 12 px and hold Shift, Ctrl, or Alt. Those keys alone do not open the app wheel.',
-          kind: 'note',
-        },
-        {
-          key: 'file-convert', group: 'File wheel', title: 'Convert',
-          description: 'Key held while dragging a file.',
-          kind: 'segmented', current: config.fileWheelKeys?.convert ?? 'shift',
-          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
-          onChange: (value) => assignFileWheelKey('convert', value as 'shift' | 'ctrl' | 'alt'),
-        },
-        {
-          key: 'file-tools', group: 'File wheel', title: 'Tools',
-          description: 'Key held while dragging a file.',
-          kind: 'segmented', current: config.fileWheelKeys?.tools ?? 'ctrl',
-          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
-          onChange: (value) => assignFileWheelKey('tools', value as 'shift' | 'ctrl' | 'alt'),
-        },
-        {
-          key: 'file-actions', group: 'File wheel', title: 'Actions',
-          description: 'Key held while dragging a file.',
-          kind: 'segmented', current: config.fileWheelKeys?.actions ?? 'alt',
-          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
-          onChange: (value) => assignFileWheelKey('actions', value as 'shift' | 'ctrl' | 'alt'),
-        },
-        range('file-hold', 'File wheel', 'Hold to open', 'How long to hold Shift, Ctrl or Alt while dragging before the file wheel opens. A ring fills at the cursor; release cancels.',
-          config.fileWheelHoldMs ?? 300, 80, 800, (value) => {
-            const fileWheelHoldMs = Math.round(value);
-            update('fileWheelHoldMs', fileWheelHoldMs);
-            window.electron?.setSettings?.({ fileWheelHoldMs, globalShortcut: config.globalShortcut });
-          }, (value) => `${Math.round(value)} ms`, 10),
-      ],
-      appearance: [
-        {
-          key: 'theme', group: 'Theme', title: 'SwiftWheel surfaces',
-          description: 'Settings window, title bar and the ShiftDrop wheel and windows. The app wheel stays a dark overlay.',
-          kind: 'segmented', current: theme,
-          choices: [{ value: 'black', label: 'Black' }, { value: 'white', label: 'White' }],
-          onChange: (value) => update('appearanceTheme', value as UIConfig['appearanceTheme']),
-        },
-        range('radius', 'App wheel', 'Orbital radius', 'Perceived wheel diameter.',
+        range('radius', 'Visual', 'Orbital radius', 'Perceived wheel diameter.',
           config.menuRadius, 90, 220, (value) => update('menuRadius', value), (value) => `${Math.round(value)} px`),
-        range('iconSize', 'App wheel', 'Icon size', 'Visual weight of each target.',
+        range('iconSize', 'Visual', 'Icon size', 'Visual weight of each target.',
           config.iconSize, 36, 92, (value) => update('iconSize', value), (value) => `${Math.round(value)} px`),
-        range('spacing', 'App wheel', 'Target spacing', 'Free space between items.',
+        range('spacing', 'Visual', 'Target spacing', 'Free space between items.',
           config.appSpacing ?? 10, 0, 40, (value) => update('appSpacing', value), (value) => `${Math.round(value)} px`),
-        range('file-radius', 'File wheel', 'Orbital radius', 'Perceived wheel diameter.',
-          config.fileWheelRadius ?? 140, 90, 220, (value) => update('fileWheelRadius', value), (value) => `${Math.round(value)} px`),
-        range('file-icon', 'File wheel', 'Icon size', 'Visual weight of each target.',
-          config.fileWheelIconSize ?? 55, 36, 92, (value) => update('fileWheelIconSize', value), (value) => `${Math.round(value)} px`),
-        range('file-spacing', 'File wheel', 'Target spacing', 'Free space between items.',
-          config.fileWheelSpacing ?? 10, 0, 40, (value) => update('fileWheelSpacing', value), (value) => `${Math.round(value)} px`),
         {
-          key: 'radialHoverColor', group: 'Theme', title: 'Accent color',
-          description: 'Hovered target, selected controls, ShiftDrop and progress. White follows the theme.',
-          kind: 'color', value: config.radialHoverColor ?? '#FFFFFF',
-          onChange: (value) => setConfig((current) => ({ ...current, radialHoverColor: String(value), accentColor: String(value) })),
-        },
-        {
-          key: 'glass', group: 'Presence', title: 'Glass effect',
-          description: 'Translucent wheel and ShiftDrop surfaces. Off keeps every surface solid.',
-          kind: 'bool', enabled: config.glassEffect !== false,
-          onToggle: () => update('glassEffect', config.glassEffect === false),
-        },
-        {
-          key: 'aim', group: 'Wheel', title: 'Targeting',
+          key: 'aim', group: 'Visual', title: 'Targeting',
           description:
             config.radialSelectionMode === 'cursor'
               ? 'Only the icon under the pointer highlights. Release away from every icon to cancel.'
@@ -900,23 +946,106 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           onChange: (value) => update('radialSelectionMode', value as UIConfig['radialSelectionMode']),
         },
         {
-          key: 'labels', group: 'Wheel', title: 'Persistent labels',
+          key: 'labels', group: 'Visual', title: 'Persistent labels',
           description: 'Keep every target name visible.',
           kind: 'bool', enabled: config.alwaysShowAppLabels,
           onToggle: () => update('alwaysShowAppLabels', !config.alwaysShowAppLabels),
         },
-        range('opacity', 'Presence', 'Wheel opacity', 'Make the interface more solid or subtle.',
-          config.menuOpacity, 0.35, 1, (value) => update('menuOpacity', value), (value) => `${Math.round(value * 100)}%`, 0.01),
-        range('backdrop', 'Presence', 'Background dimming', 'How much the rest of the screen recedes.',
+        range('backdrop', 'Visual', 'Background dimming', 'How much the rest of the screen recedes.',
           config.backdropOpacity ?? 1, 0, 1, (value) => update('backdropOpacity', value), (value) => `${Math.round(value * 100)}%`, 0.01),
+        {
+          key: 'game', group: 'Behavior', title: 'Fullscreen protection',
+          description: 'Prevent accidental openings during games and videos.',
+          kind: 'bool', enabled: gameMode.enabled,
+          onToggle: () => updateGameMode({ enabled: !gameMode.enabled }),
+        },
+        ...(gameMode.enabled ? [{
+          key: 'scope', group: 'Behavior', title: 'Scope', description: 'All fullscreen apps or only a selected list.',
+          kind: 'segmented' as const, current: gameMode.mode,
+          choices: [{ value: 'all', label: 'All' }, { value: 'list', label: 'List' }],
+          onChange: (value: number | string) => updateGameMode({ mode: value as 'all' | 'list' }),
+        }] : []),
+        ...(gameMode.enabled && gameMode.mode === 'list' ? [
+          {
+            key: 'auto-games', group: 'Behavior', title: 'Detect games automatically',
+            description: 'Uses game-store folders and engine files; protection still applies only in fullscreen.',
+            kind: 'bool' as const, enabled: gameMode.autoDetectGames,
+            onToggle: () => updateGameMode({ autoDetectGames: !gameMode.autoDetectGames }),
+          },
+          {
+            key: 'blocked', group: 'Behavior', title: 'Protected applications',
+            description: 'Choose installed applications visually. No executable names required.',
+            kind: 'open' as const,
+            value: gameMode.blockedApps ? 'Edit list' : 'Choose apps',
+            onOpen: () => setEditor({ kind: 'blocked' as const }),
+          },
+        ] : []),
+        {
+          key: 'performance', group: 'Behavior', title: 'Precision mode',
+          description: 'Prioritize immediate response and reduce visual effects.',
+          kind: 'bool', enabled: config.performanceMode,
+          onToggle: () => update('performanceMode', !config.performanceMode),
+        },
+      ],
+      'file-wheel': [
+        {
+          key: 'file-convert', group: 'Activation', title: 'Convert',
+          description: 'Key held while dragging a file.',
+          kind: 'segmented', current: config.fileWheelKeys?.convert ?? 'shift',
+          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
+          onChange: (value) => assignFileWheelKey('convert', value as 'shift' | 'ctrl' | 'alt'),
+        },
+        {
+          key: 'file-tools', group: 'Activation', title: 'Tools',
+          description: 'Key held while dragging a file.',
+          kind: 'segmented', current: config.fileWheelKeys?.tools ?? 'ctrl',
+          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
+          onChange: (value) => assignFileWheelKey('tools', value as 'shift' | 'ctrl' | 'alt'),
+        },
+        {
+          key: 'file-actions', group: 'Activation', title: 'Actions',
+          description: 'Key held while dragging a file.',
+          kind: 'segmented', current: config.fileWheelKeys?.actions ?? 'alt',
+          choices: [{ value: 'shift', label: 'Shift' }, { value: 'ctrl', label: 'Ctrl' }, { value: 'alt', label: 'Alt' }],
+          onChange: (value) => assignFileWheelKey('actions', value as 'shift' | 'ctrl' | 'alt'),
+        },
+        range('file-hold', 'Activation', 'Hold to open', 'How long to hold Shift, Ctrl or Alt while dragging before the file wheel opens. A ring fills at the cursor; release cancels.',
+          config.fileWheelHoldMs ?? 300, 80, 800, (value) => {
+            const fileWheelHoldMs = Math.round(value);
+            update('fileWheelHoldMs', fileWheelHoldMs);
+            window.electron?.setSettings?.({ fileWheelHoldMs, globalShortcut: config.globalShortcut });
+          }, (value) => `${Math.round(value)} ms`, 10),
+        range('file-radius', 'Visual', 'Orbital radius', 'Perceived wheel diameter.',
+          config.fileWheelRadius ?? 140, 90, 220, (value) => update('fileWheelRadius', value), (value) => `${Math.round(value)} px`),
+        range('file-icon', 'Visual', 'Icon size', 'Visual weight of each target.',
+          config.fileWheelIconSize ?? 55, 36, 92, (value) => update('fileWheelIconSize', value), (value) => `${Math.round(value)} px`),
+        range('file-spacing', 'Visual', 'Target spacing', 'Free space between items.',
+          config.fileWheelSpacing ?? 10, 0, 40, (value) => update('fileWheelSpacing', value), (value) => `${Math.round(value)} px`),
+      ],
+      appearance: [
+        {
+          key: 'theme', group: 'Theme', title: 'SwiftWheel surfaces',
+          description: 'Settings window, title bar and the ShiftDrop wheel and windows. The app wheel stays a dark overlay.',
+          kind: 'segmented', current: theme,
+          choices: [{ value: 'black', label: 'Black' }, { value: 'white', label: 'White' }],
+          onChange: (value) => update('appearanceTheme', value as UIConfig['appearanceTheme']),
+        },
+        {
+          key: 'radialHoverColor', group: 'Theme', title: 'Accent color',
+          description: 'Hovered target, selected controls, ShiftDrop and progress. White follows the theme.',
+          kind: 'color', value: config.radialHoverColor ?? '#FFFFFF',
+          onChange: (value) => setConfig((current) => ({ ...current, radialHoverColor: String(value), accentColor: String(value) })),
+        },
+        {
+          key: 'glass', group: 'Presence', title: 'Glass effect',
+          description: 'Translucent settings, title bar and ShiftDrop surfaces. Off keeps those surfaces solid.',
+          kind: 'bool', enabled: config.glassEffect !== false,
+          onToggle: () => update('glassEffect', config.glassEffect === false),
+        },
+        range('opacity', 'Presence', 'Surface opacity', 'How solid the settings window, title bar and ShiftDrop surfaces are.',
+          config.menuOpacity, 0.35, 1, (value) => update('menuOpacity', value), (value) => `${Math.round(value * 100)}%`, 0.01),
       ],
       capture: [
-        {
-          key: 'shot-enabled', group: 'Capture', title: 'Enable Capture',
-          description: 'Off keeps Print Screen with Windows and drops the overlay process.',
-          kind: 'bool', enabled: shot.enabled !== false,
-          onToggle: () => updateShot({ enabled: shot.enabled === false }),
-        },
         {
           key: 'shot-note', group: 'Shortcuts', title: 'Screenshots',
           description: 'If Windows opens Snipping Tool instead, turn that Print Screen option off or pick another combination.',
@@ -962,12 +1091,6 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           onToggle: () => updateShot({ copyOnSelect: !shot.copyOnSelect }),
         },
         {
-          key: 'shot-toast', group: 'Behavior', title: 'Show notifications',
-          description: 'A system notification after copying or saving.',
-          kind: 'bool', enabled: shot.showToasts,
-          onToggle: () => updateShot({ showToasts: !shot.showToasts }),
-        },
-        {
           key: 'shot-remember', group: 'Behavior', title: 'Remember the last area',
           description: 'Reopen the previous rectangle on the same display.',
           kind: 'bool', enabled: shot.rememberRegion,
@@ -981,7 +1104,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         },
         {
           key: 'shot-folder', group: 'Behavior', title: 'Save folder',
-          description: shot.saveDirectory || 'Pictures / Screenshots when this stays empty.',
+          description: shot.saveDirectory || 'Pictures/Capturas de Tela when this stays empty.',
           kind: 'open',
           value: shot.saveDirectory ? (shot.saveDirectory.split(/[/\\]/).filter(Boolean).pop() || 'Choose') : 'Choose',
           onOpen: () => {
@@ -1002,20 +1125,10 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
       ],
       preview: [
         {
-          key: 'preview-enabled', group: 'Preview', title: 'Enable Preview',
-          description: 'Space on a selected file in Explorer or on the desktop opens a preview. Off keeps Space with Windows.',
-          kind: 'bool', enabled: preview.enabled,
-          onToggle: () => updatePreview({ enabled: !preview.enabled }),
-        },
-        {
           key: 'preview-shortcut', group: 'Preview', title: 'Preview shortcut',
-          description: 'Default is Space. Not captured while renaming a file or typing in Explorer search.',
+          description: 'Default is Space, only in Explorer and on the desktop. Other apps keep the shortcut. Not captured while renaming a file or typing in Explorer search.',
           kind: 'open', value: preview.shortcut,
           onOpen: () => setEditor({ kind: 'shortcut', target: 'preview' }),
-        },
-        {
-          key: 'preview-note', group: 'Preview', title: 'Windows Explorer and desktop only. Other apps keep the shortcut.',
-          kind: 'note',
         },
       ],
       notifications: [
@@ -1026,73 +1139,80 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           onToggle: () => updateNotifications({ master: !notifications.master }),
         },
         {
-          key: 'notif-copy', group: 'Events', title: 'Capture copied',
-          description: 'After the selection goes to the clipboard.',
-          kind: 'bool', enabled: notifications.captureCopied,
-          onToggle: () => updateNotifications({ captureCopied: !notifications.captureCopied }),
-        },
-        {
-          key: 'notif-save', group: 'Events', title: 'Capture saved',
-          description: 'After the file is written to disk.',
-          kind: 'bool', enabled: notifications.captureSaved,
-          onToggle: () => updateNotifications({ captureSaved: !notifications.captureSaved }),
-        },
-        {
-          key: 'notif-start', group: 'Events', title: 'Conversion started',
-          description: 'When ShiftDrop begins a job. Off by default.',
-          kind: 'bool', enabled: notifications.fileConvertStart,
-          onToggle: () => updateNotifications({ fileConvertStart: !notifications.fileConvertStart }),
-        },
-        {
-          key: 'notif-done', group: 'Events', title: 'File converted',
-          description: 'When a conversion or tool finishes.',
-          kind: 'bool', enabled: notifications.fileConverted,
-          onToggle: () => updateNotifications({ fileConverted: !notifications.fileConverted }),
-        },
-        {
-          key: 'notif-error', group: 'Events', title: 'Conversion error',
-          description: 'Failures only, in Portuguese, via the system banner.',
-          kind: 'bool', enabled: notifications.fileConvertError,
-          onToggle: () => updateNotifications({ fileConvertError: !notifications.fileConvertError }),
-        },
-        {
-          key: 'notif-updates', group: 'Events', title: 'App updates',
-          description: 'A new SwiftWheel version is ready.',
-          kind: 'bool', enabled: notifications.updates,
-          onToggle: () => updateNotifications({ updates: !notifications.updates }),
-        },
-        {
-          key: 'notif-other', group: 'Events', title: 'Other events',
-          description: 'Share, copy and leftover system banners.',
-          kind: 'bool', enabled: notifications.other,
-          onToggle: () => updateNotifications({ other: !notifications.other }),
-        },
-        {
           key: 'sound-master', group: 'Sounds', title: 'Play sounds',
           description: 'Short cues bundled with the app.',
           kind: 'bool', enabled: sounds.master,
           onToggle: () => updateSounds({ master: !sounds.master }),
         },
         {
-          key: 'sound-wheel', group: 'Sounds', title: 'Wheel open',
-          description: 'A light click when the radial appears.',
-          kind: 'bool', enabled: sounds.wheelOpen,
-          onToggle: () => updateSounds({ wheelOpen: !sounds.wheelOpen }),
+          key: 'notif-copy', group: 'Screenshots', title: 'Capture copied',
+          description: 'After the selection goes to the clipboard.',
+          kind: 'bool', enabled: notifications.captureCopied,
+          onToggle: () => updateNotifications({ captureCopied: !notifications.captureCopied }),
         },
         {
-          key: 'sound-shutter', group: 'Sounds', title: 'Capture shutter',
+          key: 'notif-save', group: 'Screenshots', title: 'Capture saved',
+          description: 'After the file is written to disk.',
+          kind: 'bool', enabled: notifications.captureSaved,
+          onToggle: () => updateNotifications({ captureSaved: !notifications.captureSaved }),
+        },
+        {
+          key: 'sound-shutter', group: 'Screenshots', title: 'Capture shutter',
           description: 'Plays when the freeze frame appears.',
           kind: 'bool', enabled: sounds.captureShutter,
           onToggle: () => updateSounds({ captureShutter: !sounds.captureShutter }),
         },
         {
-          key: 'sound-done', group: 'Sounds', title: 'Conversion done',
+          key: 'notif-start', group: 'ShiftDrop', title: 'Conversion started',
+          description: 'When ShiftDrop begins a job. Off by default.',
+          kind: 'bool', enabled: notifications.fileConvertStart,
+          onToggle: () => updateNotifications({ fileConvertStart: !notifications.fileConvertStart }),
+        },
+        {
+          key: 'notif-done', group: 'ShiftDrop', title: 'File converted',
+          description: 'When a conversion or tool finishes.',
+          kind: 'bool', enabled: notifications.fileConverted,
+          onToggle: () => updateNotifications({ fileConverted: !notifications.fileConverted }),
+        },
+        {
+          key: 'notif-error', group: 'ShiftDrop', title: 'Conversion error',
+          description: 'Failures only, in Portuguese, via the system banner.',
+          kind: 'bool', enabled: notifications.fileConvertError,
+          onToggle: () => updateNotifications({ fileConvertError: !notifications.fileConvertError }),
+        },
+        {
+          key: 'sound-done', group: 'ShiftDrop', title: 'Conversion done',
           description: 'A plim when ShiftDrop finishes.',
           kind: 'bool', enabled: sounds.convertDone,
           onToggle: () => updateSounds({ convertDone: !sounds.convertDone }),
         },
+        {
+          key: 'notif-updates', group: 'App / system', title: 'App updates',
+          description: 'A new SwiftWheel version is ready.',
+          kind: 'bool', enabled: notifications.updates,
+          onToggle: () => updateNotifications({ updates: !notifications.updates }),
+        },
+        {
+          key: 'notif-other', group: 'App / system', title: 'Other events',
+          description: 'Share, copy and leftover system banners.',
+          kind: 'bool', enabled: notifications.other,
+          onToggle: () => updateNotifications({ other: !notifications.other }),
+        },
+        {
+          key: 'sound-wheel', group: 'App wheel', title: 'Wheel open',
+          description: 'A light click when the radial appears.',
+          kind: 'bool', enabled: sounds.wheelOpen,
+          onToggle: () => updateSounds({ wheelOpen: !sounds.wheelOpen }),
+        },
       ],
       spaces: [
+        {
+          key: 'workspaceSwitchMode', group: 'Workspaces', title: 'Workspace switching',
+          description: 'Use the visual wheel picker or number keys.',
+          kind: 'segmented', current: config.workspaceSwitchMode ?? 'picker',
+          choices: [{ value: 'picker', label: 'Picker' }, { value: 'hotkeys', label: 'Keys' }],
+          onChange: (value) => update('workspaceSwitchMode', value as UIConfig['workspaceSwitchMode']),
+        },
         ...config.workspaces.map((workspace, index) => ({
           key: workspace.id,
           group: 'Your workspaces',
@@ -1147,38 +1267,10 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
               onRun: () => void runUpdateCheck(),
             }]),
         {
-          key: 'performance', group: 'Performance', title: 'Precision mode',
-          description: 'Prioritize immediate response and reduce visual effects.',
-          kind: 'bool', enabled: config.performanceMode,
-          onToggle: () => update('performanceMode', !config.performanceMode),
+          key: 'version', group: 'About', title: 'Version',
+          description: appVersion ? `SwiftWheel ${appVersion}` : 'SwiftWheel',
+          kind: 'note',
         },
-        {
-          key: 'game', group: 'Protection', title: 'Fullscreen protection',
-          description: 'Prevent accidental openings during games and videos.',
-          kind: 'bool', enabled: gameMode.enabled,
-          onToggle: () => updateGameMode({ enabled: !gameMode.enabled }),
-        },
-        ...(gameMode.enabled ? [{
-          key: 'scope', group: 'Protection', title: 'Scope', description: 'All fullscreen apps or only a selected list.',
-          kind: 'segmented' as const, current: gameMode.mode,
-          choices: [{ value: 'all', label: 'All' }, { value: 'list', label: 'List' }],
-          onChange: (value: number | string) => updateGameMode({ mode: value as 'all' | 'list' }),
-        }] : []),
-        ...(gameMode.enabled && gameMode.mode === 'list' ? [
-          {
-            key: 'auto-games', group: 'Protection', title: 'Detect games automatically',
-            description: 'Uses game-store folders and engine files; protection still applies only in fullscreen.',
-            kind: 'bool' as const, enabled: gameMode.autoDetectGames,
-            onToggle: () => updateGameMode({ autoDetectGames: !gameMode.autoDetectGames }),
-          },
-          {
-            key: 'blocked', group: 'Protection', title: 'Protected applications',
-            description: 'Choose installed applications visually. No executable names required.',
-            kind: 'open' as const,
-            value: gameMode.blockedApps ? 'Edit list' : 'Choose apps',
-            onOpen: () => setEditor({ kind: 'blocked' as const }),
-          },
-        ] : []),
         {
           key: 'export', group: 'Data', title: 'Export settings',
           description: 'Save a portable copy of your configuration.',
@@ -1195,7 +1287,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         },
       ],
     };
-  }, [config, gameMode, theme, apps, appVersion, update, updateShot, updatePreview, updateModules, updateNotifications, updateSounds, modules, notifications, sounds, shot, preview, updateInfo, updateBusy, updateNote, isStoreBuild, runUpdateCheck, onReset, onClose, deleteWorkspace, reorderWorkspaces, assignFileWheelKey]);
+  }, [config, gameMode, theme, apps, appVersion, update, updateShot, updateModules, updateNotifications, updateSounds, modules, notifications, sounds, shot, preview, updateInfo, updateBusy, updateNote, isStoreBuild, runUpdateCheck, onReset, onClose, deleteWorkspace, reorderWorkspaces, assignFileWheelKey]);
 
   const tr = (text?: string) => {
     if (!text) return '';
@@ -1208,7 +1300,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
   /** Buscar percorre todas as categorias — procurar só na categoria aberta obrigava a adivinhar onde a opção vive. */
   const results = useMemo(() => {
     const matches = (item: SettingItem) =>
-      !trimmedQuery || `${tr(item.title)} ${tr(item.description)} ${tr(item.group)}`.toLowerCase().includes(trimmedQuery);
+      !trimmedQuery || `${tr(item.title)} ${tr(item.description)} ${tr(item.group)} ${item.value ?? ''}`.toLowerCase().includes(trimmedQuery);
 
     const source = trimmedQuery
       ? SECTIONS.flatMap((section) => sections[section.id].filter(matches))
@@ -1227,24 +1319,39 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
   const isEmpty = results.length === 0;
 
   const sectionModuleOff = (id: SectionId) =>
-    (id === 'capture' && !modules.capture) || (id === 'preview' && !modules.preview);
+    (id === 'app-wheel' && !modules.radial)
+    || (id === 'file-wheel' && !modules.shiftdrop)
+    || (id === 'capture' && !modules.capture)
+    || (id === 'preview' && !modules.preview);
 
+  const iconsOnly = isSidebarCollapsed || narrowNav;
   const mouseButtonLabel = () => {
     const button = config.mouseTriggerButton ?? 'middle';
     if (button === 'x1') return tr('Back');
     if (button === 'x2') return tr('Forward');
     return tr('Wheel');
   };
-  const appWheelSummary = !modules.radial
-    ? tr('Off')
-    : `${mouseButtonLabel()} · ${tr(config.mouseTriggerMode === 'hold' ? 'Hold' : 'Click')}`;
-  const fileKey = (slot: 'convert' | 'tools' | 'actions') => {
-    const value = (config.fileWheelKeys?.[slot] ?? { convert: 'shift', tools: 'ctrl', actions: 'alt' }[slot]).toUpperCase();
-    return value;
+  const fileKey = (slot: 'convert' | 'tools' | 'actions') =>
+    (config.fileWheelKeys?.[slot] ?? { convert: 'shift', tools: 'ctrl', actions: 'alt' }[slot]).toUpperCase();
+  const moduleShortcutLabel = (key: string) => {
+    if (key === 'mod-radial') {
+      const mouse = config.enableMouseTrigger
+        ? `${mouseButtonLabel()} · ${tr(config.mouseTriggerMode === 'hold' ? 'Hold' : 'Click')}`
+        : '';
+      return [config.globalShortcut, mouse].filter(Boolean).join(' · ');
+    }
+    if (key === 'mod-shiftdrop') return `${fileKey('convert')} · ${fileKey('tools')} · ${fileKey('actions')}`;
+    if (key === 'mod-capture') return shot.shortcutRegion;
+    if (key === 'mod-preview') return preview.shortcut;
+    return '';
   };
-  const fileWheelSummary = !modules.shiftdrop
-    ? tr('Off')
-    : `${fileKey('convert')} · ${fileKey('tools')} · ${fileKey('actions')}`;
+  const toggleNavGroup = (id: 'modules' | 'system') => {
+    setNavCollapsed((current) => {
+      const next = { ...current, [id]: !current[id] };
+      writeNavCollapsed(next);
+      return next;
+    });
+  };
 
   if (!isOpen) return null;
 
@@ -1283,22 +1390,63 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
             )}
           </div>
 
-          <nav className="zs-nav" aria-label="Settings sections">
-            {SECTIONS.map((section) => {
-              const Icon = section.icon;
-              const muted = sectionModuleOff(section.id);
-              const active = !trimmedQuery && sectionId === section.id;
+          <nav className={`zs-nav${iconsOnly ? ' is-icons' : ''}`} aria-label="Settings sections">
+            {NAV_GROUPS.map((group) => {
+              const containsActive = group.sections.some((section) => section.id === sectionId);
+              const storedClosed = group.collapsible
+                && !containsActive
+                && (group.id === 'modules' || group.id === 'system')
+                && navCollapsed[group.id];
+              const open = !storedClosed || iconsOnly;
               return (
-                <button
-                  key={section.id}
-                  type="button"
-                  className={`${active ? 'is-active' : ''}${muted ? ' is-muted' : ''}`.trim()}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => { setSectionId(section.id); setQuery(''); setOpenFold(null); }}
-                >
-                  <Icon size={15} strokeWidth={1.8} />
-                  <span>{tr(section.label)}</span>
-                </button>
+                <div className="zs-nav-group" key={group.id}>
+                  {iconsOnly || !group.collapsible ? (
+                    <div className={`zs-nav-label${group.collapsible ? '' : ' is-static'}`} aria-hidden={iconsOnly || undefined}>
+                      {iconsOnly ? null : <span>{tr(group.label)}</span>}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="zs-nav-label"
+                      aria-expanded={open}
+                      onClick={() => {
+                        if (containsActive) return;
+                        if (group.id === 'modules' || group.id === 'system') toggleNavGroup(group.id);
+                      }}
+                    >
+                      <span>{tr(group.label)}</span>
+                      <ChevronDown size={13} strokeWidth={2} style={{ transform: open ? 'rotate(0deg)' : 'rotate(-90deg)' }} />
+                    </button>
+                  )}
+                  <motion.div
+                    className="zs-nav-items"
+                    initial={false}
+                    animate={{ height: open ? 'auto' : 0 }}
+                    transition={{ duration: reduceMotion || iconsOnly ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    aria-hidden={!open}
+                    style={{ pointerEvents: open ? 'auto' : 'none' }}
+                  >
+                    {group.sections.map((section) => {
+                      const Icon = section.icon;
+                      const off = sectionModuleOff(section.id);
+                      const active = !trimmedQuery && sectionId === section.id;
+                      return (
+                        <button
+                          key={section.id}
+                          type="button"
+                          data-section={section.id}
+                          tabIndex={open ? undefined : -1}
+                          className={`${active ? 'is-active' : ''}${off ? ' is-off' : ''}`.trim()}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => { setSectionId(section.id); setQuery(''); }}
+                        >
+                          <Icon size={15} strokeWidth={1.8} />
+                          <span>{tr(section.label)}</span>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                </div>
               );
             })}
           </nav>
@@ -1332,67 +1480,49 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  {results.map((group) => {
-                    const foldable = !trimmedQuery
-                      && (sectionId === 'trigger' || sectionId === 'appearance')
-                      && (group.name === 'App wheel' || group.name === 'File wheel');
-                    const expanded = !foldable || openFold === group.name;
-                    const moduleOn = group.name === 'App wheel' ? modules.radial : group.name === 'File wheel' ? modules.shiftdrop : true;
-                    const foldSummary = group.name === 'App wheel' ? appWheelSummary : fileWheelSummary;
-                    const pageMuted = !trimmedQuery && (
-                      (sectionId === 'capture' && !modules.capture) ||
-                      (sectionId === 'preview' && !modules.preview)
-                    );
-                    const enableKeys = new Set(['shot-enabled', 'preview-enabled']);
+                  {results.map((group, groupIndex) => {
+                    const moduleCards = group.items.length > 0 && group.items.every((item) => item.kind === 'module');
                     return (
-                    <section className={`zs-group${foldable ? ' is-card' : ''}${foldable && expanded ? ' is-open' : ''}${pageMuted ? ' is-module-off' : ''}`} key={group.name}>
-                      {foldable ? (
-                        <div className="zs-fold">
-                          <button
-                            type="button"
-                            className="zs-fold-main"
-                            aria-expanded={expanded}
-                            onClick={() => setOpenFold(expanded ? null : group.name)}
-                          >
-                            <span className="zs-fold-label">
-                              {GROUP_ICONS[group.name] ? React.createElement(GROUP_ICONS[group.name], { size: 15, strokeWidth: 1.8, className: 'zs-group-icon' }) : null}
-                              <span className="zs-fold-copy">
-                                <b>{tr(group.name)}</b>
-                                <small>{foldSummary}</small>
-                              </span>
-                            </span>
-                          </button>
-                          <span className="zs-fold-tools">
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={moduleOn}
-                              aria-label={tr(group.name)}
-                              className="zs-switch"
-                              onClick={() => {
-                                if (group.name === 'App wheel') updateModules({ radial: !modules.radial });
-                                else updateModules({ shiftdrop: !modules.shiftdrop });
-                              }}
-                            >
-                              <i />
-                            </button>
-                            <button
-                              type="button"
-                              className="zs-fold-chevron"
-                              aria-expanded={expanded}
-                              onClick={() => setOpenFold(expanded ? null : group.name)}
-                            >
-                              <ChevronDown size={14} strokeWidth={1.9} style={{ transform: expanded ? 'rotate(180deg)' : 'none' }} />
-                            </button>
-                          </span>
+                    <section className="zs-group" key={`${group.name}-${groupIndex}`}>
+                      <h2 className="zs-group-title">
+                        {GROUP_ICONS[group.name] ? React.createElement(GROUP_ICONS[group.name], { size: 13, strokeWidth: 1.9, className: 'zs-group-icon' }) : null}
+                        {tr(group.name)}
+                      </h2>
+                      {moduleCards ? (
+                        <div className="zs-module-grid">
+                          {group.items.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <article
+                                key={item.key}
+                                className={`zs-module-card${item.enabled ? '' : ' is-off'}`}
+                                onClick={item.onOpen}
+                              >
+                                <button type="button" className="zs-module-open" onClick={item.onOpen}>
+                                  <span className="zs-module-kicker">
+                                    {Icon ? <Icon size={15} strokeWidth={1.8} /> : null}
+                                    <b>{tr(item.title)}</b>
+                                  </span>
+                                  <small>{moduleShortcutLabel(item.key)}</small>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={Boolean(item.enabled)}
+                                  aria-label={tr(item.title)}
+                                  className="zs-switch"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    item.onToggle?.();
+                                  }}
+                                >
+                                  <i />
+                                </button>
+                              </article>
+                            );
+                          })}
                         </div>
-                      ) : (
-                        <h2 className="zs-group-title">
-                          {GROUP_ICONS[group.name] ? React.createElement(GROUP_ICONS[group.name], { size: 13, strokeWidth: 1.9, className: 'zs-group-icon' }) : null}
-                          {tr(group.name)}
-                        </h2>
-                      )}
-                      {expanded && (group.name === 'Your workspaces' && !trimmedQuery ? (
+                      ) : group.name === 'Your workspaces' && !trimmedQuery ? (
                         /** Fora da pesquisa a grelha manda; a procurar, as linhas continuam a dar resultados. */
                         <WorkspaceCards
                           workspaces={config.workspaces}
@@ -1409,11 +1539,10 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
                               key={item.key}
                               item={item}
                               tr={tr}
-                              locked={Boolean((pageMuted || (foldable && !moduleOn)) && !enableKeys.has(item.key))}
                             />
                           ))}
                         </div>
-                      ))}
+                      )}
                     </section>
                     );
                   })}
@@ -1828,7 +1957,7 @@ function SettingsEditor({
       content = (
         <ShortcutRecorder
           value={previewCfg.shortcut}
-          onChange={(value) => update('preview', { ...previewCfg, shortcut: value })}
+          onChange={(value) => update('preview', { ...previewCfg, shortcut: value, enabled: { ...DEFAULT_MODULES, ...config.modules }.preview })}
         />
       );
     } else {
@@ -1839,7 +1968,7 @@ function SettingsEditor({
       content = (
         <ShortcutRecorder
           value={shot[field]}
-          onChange={(value) => update('screenshot', { ...shot, [field]: value })}
+          onChange={(value) => update('screenshot', { ...shot, [field]: value, enabled: { ...DEFAULT_MODULES, ...config.modules }.capture, showToasts: true })}
         />
       );
     }

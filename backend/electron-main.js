@@ -3140,12 +3140,16 @@ app.whenReady().then(async () => {
       currentSettings.screenshot,
       currentSettings.preview,
     );
-    currentSettings.notifications = prefs.normalizeNotifications(ui.notifications);
+    currentSettings.notifications = prefs.absorbLegacyCaptureToasts(
+      ui.notifications,
+      currentSettings.screenshot,
+    );
     currentSettings.sounds = prefs.normalizeSounds(ui.sounds);
     currentSettings.screenshot = {
       ...DEFAULT_SCREENSHOT,
       ...currentSettings.screenshot,
       enabled: currentSettings.modules.capture,
+      showToasts: true,
     };
     currentSettings.preview = {
       ...DEFAULT_PREVIEW,
